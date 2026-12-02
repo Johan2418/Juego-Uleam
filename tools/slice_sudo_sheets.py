@@ -153,6 +153,38 @@ def shrink(rgb: np.ndarray, m: np.ndarray, box: tuple[int, int, int, int], k: fl
     return s.clip(0, 255).astype(np.uint8)
 
 
+## Hojas a las que se les limpia el halo claro del borde (píxeles blancos/grisáceos/menta que quedan
+## entre el contorno negro y el fondo; ChatGPT los deja en las hojas nuevas).
+HALO_CLEAN = {"boss_sudo_guide8", "sudo_portraits6"}
+
+
+def clean_halo(img: np.ndarray, passes: int = 2) -> np.ndarray:
+    """Quita del ANILLO EXTERIOR (opacos que tocan lo transparente) los píxeles claros y poco saturados
+    o verdosos: el contorno de verdad es oscuro y la piel es naranja saturada, así que no se tocan."""
+    out = img.copy()
+    for _ in range(passes):
+        op = out[..., 3] > 0
+        t = np.pad(~op, 1, constant_values=True)
+        near = np.zeros(op.shape, dtype=bool)
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                near |= t[1 + dy:1 + dy + op.shape[0], 1 + dx:1 + dx + op.shape[1]]
+        rgb = out[..., :3].astype(np.int32)
+        r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+        mx = rgb.max(axis=2)
+        mn = rgb.min(axis=2)
+        lum = (r * 3 + g * 6 + b) // 10
+        sat = (mx - mn) / np.maximum(mx, 1)
+        pale = (lum > 95) & ((sat < 0.18) | (g >= r))
+        # contorno teñido de menta/cian (oscuro pero verdoso): tampoco es del personaje
+        tint = (g > r + 12) & (b > r + 4)
+        kill = op & near & (pale | tint)
+        if not kill.any():
+            break
+        out[kill] = 0
+    return out
+
+
 def feet_x(m: np.ndarray, box: tuple[int, int, int, int]) -> float:
     """Centro de los pies: promedio de las columnas opacas en el 12 % de abajo de la pose."""
     x0, y0, x1, y1 = box
@@ -197,6 +229,8 @@ def slice_poses() -> None:
             box = main_box(m)
             fx = feet_x(m, box)
             img = shrink(rgb, m, box, k)
+            if name in HALO_CLEAN:
+                img = clean_halo(img)
             h, w = img.shape[:2]
             ax = (fx - box[0]) * k
             half = int(np.ceil(max(ax, w - ax))) + 1
@@ -315,6 +349,8 @@ def slice_portraits() -> None:
             side = max(box[2] - box[0], box[3] - box[1])
             k = PORTRAIT_SIZE / float(side)
             img = shrink(rgb, m, box, k)
+            if name in HALO_CLEAN:
+                img = clean_halo(img)
             h, w = img.shape[:2]
             canvas = np.zeros((PORTRAIT_SIZE, PORTRAIT_SIZE, 4), dtype=np.uint8)
             ox = (PORTRAIT_SIZE - w) // 2

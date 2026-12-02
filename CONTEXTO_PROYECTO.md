@@ -260,6 +260,7 @@ J ataque leve (combo) · K especial (cooldown) · L parry · Espacio ultimate (m
 - Verificado (nube, Godot 4.6.2 + xvfb): parse 0 malos, `story_test` 26/26. Video `Claude outputs/modo_historia_sudo.mp4`. Respaldo de lo reemplazado: `Claude outputs/modos_historia_backup_2026-12-02/`.
 - Pendiente: prueba de Johan, contenido de la historia después de Sudo.
 - ~09:55: integradas las 2 hojas de grokbot (retratos + poses de guía). `story_test` 26/26, video `Claude outputs/modo_historia_sudo_v2.mp4`.
+- ~10:05: pedido de Johan: quitar los píxeles blancos del borde. `slice_sudo_sheets.py` tiene `clean_halo()` (solo hojas en `HALO_CLEAN`: guide8 y retratos) que borra del anillo exterior los píxeles claros/poco saturados o teñidos de menta. Re-recortadas, reimportadas y enviadas (respaldo en `Claude outputs/sudo_halo_backup_2026-12-02/`).
 
 ### 2026-10-23 (3) — Pantallas de victoria/derrota; el derrotado se queda en el suelo
 - `EndScreen` en `boss_arena.gd`, animación `dead_<dir>`, `player.stay_fallen()`. Detalle en la sección 6. Video `Claude outputs/pantallas_fin.mp4`.
