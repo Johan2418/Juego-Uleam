@@ -13,11 +13,13 @@ const Dialogue := preload("res://scripts/story/dialogue.gd")
 const SudoNpc := preload("res://scripts/story/sudo_npc.gd")
 const ARENA_SCRIPT := "res://scripts/combat/boss_arena.gd"
 const ARENA_SCENE := "res://scenes/combat/boss_test.tscn"
+const MAP_SCENE := "res://scenes/story/fcvt_map.tscn"
 ## Cerca de donde aparece el jugador (0, 220), para que se vea desde el principio.
 const SUDO_HOME := Vector2(140, 120)
 const TALK_DIST := 95.0
 
-## Cómo se llegó aquí: "" desde la portada, "after_win" / "after_lose" / "fled" desde la pelea con Sudo.
+## Cómo se llegó aquí: "" desde la portada, "after_win" / "after_lose" / "fled" desde la pelea con Sudo,
+## "from_map" desde el mapa de la facultad (fcvt_map.gd).
 static var entry: String = ""
 
 var sudo: Node2D
@@ -42,12 +44,20 @@ func _ready() -> void:
 	_sparring.set("attacks", true)
 	var how := entry
 	entry = ""
+	if how == "from_map":   # vuelve por la puerta del fondo
+		for i in players.size():
+			(players[i] as Node2D).position = DOOR_POS + Vector2(-40.0 + 80.0 * i if players.size() == 2 else 0.0, 110.0)
+			var cam := (players[i] as Node).get_node_or_null("Camera2D") as Camera2D
+			if cam:
+				cam.reset_smoothing()
 	_start.call_deferred(how)
 
 
 func _start(how: String) -> void:
 	await get_tree().create_timer(0.5).timeout
 	match how:
+		"from_map":
+			pass
 		"after_win":
 			sudo.set_pose("thumb")
 			await _say([["SUDO", "La historia sigue por la puerta del fondo. ¡Éxito allá afuera!", "proud"]])
@@ -247,10 +257,26 @@ func _update_door(_delta: float) -> void:
 		_continue_story()
 
 
-## Por ahora la historia termina aquí: aviso de "próximamente".
+## La historia sigue en la Facultad de Ciencias de la Vida y Tecnologías (mapa general: fcvt_map.gd).
 func _continue_story() -> void:
+	if _going:
+		return
+	_going = true
 	_talk_cd = 3.0
-	_banner.show_text("CAPÍTULO 1", "Próximamente: la historia sigue en construcción")
+	Dialogue.lock_players(get_tree(), true)
+	if _music:
+		create_tween().tween_property(_music, "volume_db", -40.0, 0.8)
+	var layer := CanvasLayer.new()
+	layer.layer = 20
+	add_child(layer)
+	var fade := ColorRect.new()
+	fade.color = Color(0, 0, 0, 0)
+	fade.size = Vector2(1280, 720)
+	fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(fade)
+	var tw := fade.create_tween()
+	tw.tween_property(fade, "color:a", 1.0, 0.7)
+	tw.tween_callback(func() -> void: get_tree().change_scene_to_file(MAP_SCENE))
 
 
 func instruction() -> String:
