@@ -9,6 +9,8 @@ extends CharacterBody2D
 ##   Fase 3 Terra, Luna y Sol orbitándolo; cada astro que ataca suma tokens. Golpear un astro lo apaga 6 s.
 ## Duelo final ASTRA: cinemática con QTE (rodar, parry, machacar ataque). Fallar = muerte instantánea del jugador.
 ## Remate: su propio Astra le vuelve encima y se desvanece en polvo de estrellas.
+## Modo Historia (`spare = true`, lo pone boss_arena.gd): era una PRUEBA. El Astra lo tira de rodillas,
+## se levanta, levanta la mano (¡ALTO!) y se queda en pie: no desaparece.
 ## Sprites: hojas de 8 poses de grokbot recortadas con tools/slice_sudo_sheets.py en assets/sprites/bosses/sudo/.
 ## El cuerpo cambia de POSE (no se arma por piezas): pose_name() la elige según lo que esté haciendo
 ## (pistas con _hint(), brazos invisibles que siguen girando como antes, estado y ánimo).
@@ -134,6 +136,8 @@ var _death_pose := ""
 var dash_flip := false
 ## Fuerza una imagen concreta (la usa el generador de la estatua).
 var pose_force := ""
+## Historia: la pelea es una prueba; al vencerlo no desaparece (ver _spare_finisher).
+var spare := false
 
 var rig: Node2D
 var body: Body
@@ -213,6 +217,9 @@ const ANIMS := {
 	"throw": [["throw_0"], 1.0, false],
 	"push": [["push_0"], 1.0, false],
 	"victory": [["victory_0", "laugh_0"], 2.5, true],
+	# modo Historia (hoja boss_sudo_guide8): ¡ALTO! con la palma y pulgar arriba
+	"halt": [["halt_0"], 1.0, false],
+	"thumb": [["thumb_0"], 1.0, false],
 }
 ## Si faltan las poses de poder (hojas viejas), se usan estas.
 const POSE_FALLBACK := {"charge": "crouch", "shout": "laugh", "leap": "dash", "slam": "stomp", "invoke": "summon", "throw": "point", "push": "point", "victory": "laugh"}
@@ -2049,7 +2056,10 @@ func _astra_win(tok: int, ball: Node2D) -> void:
 	_shake(14.0, 0.8)
 	_clear_cinema()
 	_anim("fxcosmic", global_position + CENTER, 2.6, 8.0, Color(0.6, 0.4, 1.0, 0.35))
-	await _finisher()
+	if spare:
+		await _spare_finisher()
+	else:
+		await _finisher()
 	hp = 0
 	hp_changed.emit(hp, MAX_HP)
 	_die()
@@ -2132,6 +2142,37 @@ func _finisher() -> void:
 	await get_tree().create_timer(2.4).timeout
 
 
+## Historia: el Astra lo tira de rodillas, se levanta, levanta la mano (¡ALTO!) y se queda en pie.
+func _spare_finisher() -> void:
+	state = "dead"
+	body.mood = 2
+	_death_pose = "flinch"
+	# lo empuja hacia atrás
+	var back := create_tween()
+	back.tween_property(self, "position", _clamp_arena(position + Vector2(0, -14), 60.0), 0.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_impact(global_position, 10.0)
+	for k in _planets:
+		var p := _planet(k)
+		if p:
+			p.visible = false
+	await get_tree().create_timer(0.5).timeout
+	_death_pose = "kneel"
+	_impact(global_position, 6.0)
+	_say("Uff...", Color(0.75, 0.7, 1.0), 1.2)
+	await get_tree().create_timer(1.5).timeout
+	_death_pose = "stand"
+	body.mood = 0
+	await get_tree().create_timer(0.6).timeout
+	_death_pose = "halt" if Spr.tex("boss_sudo_halt_0") else "raise"
+	_click()
+	screen.mode = "welcome"
+	_say("¡ALTO! ¡Suficiente!", Color(0.3, 0.9, 0.55), 1.8)
+	Final.title(self, "PRUEBA SUPERADA", Color(0.45, 1.0, 0.65), "sudo: acceso concedido", 2.2)
+	await get_tree().create_timer(1.9).timeout
+	_death_pose = "thumb" if Spr.tex("boss_sudo_thumb_0") else "stand"
+	await get_tree().create_timer(0.5).timeout
+
+
 func _arena() -> Node:
 	var a := get_parent()
 	return a if a != null and a.has_method("music_cue") else null
@@ -2179,7 +2220,7 @@ func start_intro(skip: bool) -> void:
 	position = home
 	body.walk_speed = 0.0
 	# 3. saluda
-	_say("¡Hola a todos!", Color(0.2, 0.75, 0.5), 1.2)
+	_say("Muy bien, sin miedo." if spare else "¡Hola a todos!", Color(0.2, 0.75, 0.5), 1.2)
 	_hint("wave", 1.0)
 	for i in 3:
 		_tw(arm_l, "rotation", PI * 0.8, 0.15)
@@ -2219,7 +2260,7 @@ func start_intro(skip: bool) -> void:
 	_impact(global_position, 8.0)
 	GameFeel.hit_stop(get_tree(), 0.1)
 	arm_r.charge = 1.0
-	_say("¡EMPECEMOS LA DEMO!", Color(0.15, 0.75, 0.45), 1.3)
+	_say("¡VEAMOS SI ESTÁS AL NIVEL!" if spare else "¡EMPECEMOS LA DEMO!", Color(0.15, 0.75, 0.45), 1.3)
 	_hint("shout", 0.9)
 	await get_tree().create_timer(1.3).timeout
 	_rest_pose()
@@ -2261,7 +2302,7 @@ func _die() -> void:
 		if p:
 			p.remove_from_group("enemies")
 			p.visible = false
-	if rig.modulate.a > 0.1:
+	if rig.modulate.a > 0.1 and not spare:
 		# muerte sin duelo (no debería pasar): se desvanece igual
 		_death_pose = "fade"
 		var dust := Fx.StarDust.new()

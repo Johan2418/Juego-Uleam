@@ -224,6 +224,8 @@ class BossDoor extends Area2D:
 		var arena_script = load("res://scripts/combat/boss_arena.gd")
 		arena_script.retry = false
 		arena_script.boss_kind = kind
+		arena_script.story = false
+		arena_script.return_scene = arena_script.CAMPUS_SCENE
 		var layer := CanvasLayer.new()
 		layer.layer = 20
 		get_tree().current_scene.add_child(layer)

@@ -243,6 +243,8 @@ func _challenge(st: Statue) -> void:
 		create_tween().tween_property(_music, "volume_db", -40.0, 1.2)
 	Arena.retry = false
 	Arena.boss_kind = st.kind
+	Arena.story = false
+	Arena.return_scene = HALL_SCENE
 	last_kind = st.kind
 	await get_tree().create_timer(0.9).timeout
 	_leave(ARENA_SCENE, Color.WHITE)

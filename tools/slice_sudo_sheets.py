@@ -33,10 +33,12 @@ POSE_SHEETS = {
     "boss_sudo_hurt8": (["flinch_0", "flinch_1", "dizzy_0", "dizzy_1", "kneel_0", "kneel_1", "fade_0", "fade_1"], 6),
     # ronda épica: grokbot la dibujó ~15 % más grande; se escala por el ANCHO DE LA CABEZA (ver HEAD_REF)
     "boss_sudo_power8": (["charge_0", "shout_0", "leap_0", "slam_0", "invoke_0", "throw_0", "push_0", "victory_0"], 0),
+    # modo Historia: Sudo como guía del tutorial (GROKBOT_SUDO_HISTORIA.md)
+    "boss_sudo_guide8": (["talk_0", "talk_1", "explain_0", "clap_0", "clap_1", "arms_0", "thumb_0", "halt_0"], 0),
 }
 ## Hojas que se escalan por el ancho de la cabeza (poses agachadas o con brazos arriba: el alto no sirve).
 ## hoja -> poses cuya cabeza se mide (la cabeza es lo de más arriba en ellas).
-HEAD_REF = {"boss_sudo_power8": [0, 1]}
+HEAD_REF = {"boss_sudo_power8": [0, 1], "boss_sudo_guide8": [0, 5]}
 ## Ancho de la cabeza en el juego (el de boss_sudo_idle_0: 104 px de hoja x 0.460).
 HEAD_W = 48.0
 
@@ -151,6 +153,38 @@ def shrink(rgb: np.ndarray, m: np.ndarray, box: tuple[int, int, int, int], k: fl
     return s.clip(0, 255).astype(np.uint8)
 
 
+## Hojas a las que se les limpia el halo claro del borde (píxeles blancos/grisáceos/menta que quedan
+## entre el contorno negro y el fondo; ChatGPT los deja en las hojas nuevas).
+HALO_CLEAN = {"boss_sudo_guide8", "sudo_portraits6"}
+
+
+def clean_halo(img: np.ndarray, passes: int = 2) -> np.ndarray:
+    """Quita del ANILLO EXTERIOR (opacos que tocan lo transparente) los píxeles claros y poco saturados
+    o verdosos: el contorno de verdad es oscuro y la piel es naranja saturada, así que no se tocan."""
+    out = img.copy()
+    for _ in range(passes):
+        op = out[..., 3] > 0
+        t = np.pad(~op, 1, constant_values=True)
+        near = np.zeros(op.shape, dtype=bool)
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                near |= t[1 + dy:1 + dy + op.shape[0], 1 + dx:1 + dx + op.shape[1]]
+        rgb = out[..., :3].astype(np.int32)
+        r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+        mx = rgb.max(axis=2)
+        mn = rgb.min(axis=2)
+        lum = (r * 3 + g * 6 + b) // 10
+        sat = (mx - mn) / np.maximum(mx, 1)
+        pale = (lum > 95) & ((sat < 0.18) | (g >= r))
+        # contorno teñido de menta/cian (oscuro pero verdoso): tampoco es del personaje
+        tint = (g > r + 12) & (b > r + 4)
+        kill = op & near & (pale | tint)
+        if not kill.any():
+            break
+        out[kill] = 0
+    return out
+
+
 def feet_x(m: np.ndarray, box: tuple[int, int, int, int]) -> float:
     """Centro de los pies: promedio de las columnas opacas en el 12 % de abajo de la pose."""
     x0, y0, x1, y1 = box
@@ -195,6 +229,8 @@ def slice_poses() -> None:
             box = main_box(m)
             fx = feet_x(m, box)
             img = shrink(rgb, m, box, k)
+            if name in HALO_CLEAN:
+                img = clean_halo(img)
             h, w = img.shape[:2]
             ax = (fx - box[0]) * k
             half = int(np.ceil(max(ax, w - ax))) + 1
@@ -286,8 +322,47 @@ def slice_fx() -> None:
         print(f"{name}: factor {k:.3f}")
 
 
+## Retratos del diálogo (modo Historia): hoja 3x2 -> assets/sprites/portraits/sudo_<ánimo>.png, cuadrados.
+PORTRAIT_SHEETS = {
+    "sudo_portraits6": ["neutral", "smile", "serious", "proud", "surprised", "tired"],
+}
+PORTRAIT_OUT = ROOT / "assets" / "sprites" / "portraits"
+PORTRAIT_SIZE = 160
+
+
+def slice_portraits() -> None:
+    for name, moods in PORTRAIT_SHEETS.items():
+        path = SRC / f"{name}.png"
+        if not path.exists():
+            print("falta", path)
+            continue
+        rgb = np.asarray(Image.open(path).convert("RGB"))
+        fg = ~bg_mask(rgb)
+        masks = cells(fg, 3, 2, 600)
+        PORTRAIT_OUT.mkdir(parents=True, exist_ok=True)
+        for i, mood in enumerate(moods):
+            m = masks[i]
+            if not m.any():
+                print("  vacía", name, i)
+                continue
+            box = main_box(m)
+            side = max(box[2] - box[0], box[3] - box[1])
+            k = PORTRAIT_SIZE / float(side)
+            img = shrink(rgb, m, box, k)
+            if name in HALO_CLEAN:
+                img = clean_halo(img)
+            h, w = img.shape[:2]
+            canvas = np.zeros((PORTRAIT_SIZE, PORTRAIT_SIZE, 4), dtype=np.uint8)
+            ox = (PORTRAIT_SIZE - w) // 2
+            oy = PORTRAIT_SIZE - h          # el busto apoyado abajo
+            canvas[oy:oy + h, ox:ox + w] = img[:PORTRAIT_SIZE, :PORTRAIT_SIZE]
+            Image.fromarray(canvas, "RGBA").save(PORTRAIT_OUT / f"sudo_{mood}.png")
+        print(f"{name}: retratos listos")
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     slice_poses()
     slice_items()
     slice_fx()
+    slice_portraits()
