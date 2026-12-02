@@ -93,10 +93,20 @@ func _run() -> void:
 	var near: Dictionary = map.call("near_door")
 	_check("puerta: cerca del Lab. de cómputo", not near.is_empty() and near["to"] == "lab_comp")
 	await _shot("02_puerta_facci")
+	# el lab ya tiene sala propia: el aviso se prueba en las aulas de Agro (todavía sin sala)
+	for d in doors:
+		if d["to"] == "aula_agro":
+			_teleport(p, d["pos"] + Vector2(0, 16))
+	await get_tree().create_timer(0.4).timeout
 	var ev := InputEventAction.new()
 	ev.action = "interact"
 	ev.pressed = true
 	Input.parse_input_event(ev)
+	await get_tree().process_frame
+	var up := InputEventAction.new()
+	up.action = "interact"
+	up.pressed = false
+	Input.parse_input_event(up)
 	await get_tree().create_timer(0.3).timeout
 	var banner: Node = map.get("_banner")
 	_check("puerta: aviso de próximamente", float(banner.get("_left")) > 0.0 and str(banner.get("_sub")).begins_with("Próximamente"))
