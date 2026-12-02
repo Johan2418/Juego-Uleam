@@ -13,6 +13,9 @@ const Style := preload("res://scripts/ui/ui_style.gd")
 const Col := preload("res://scripts/story/story_coliseum.gd")
 const Dialogue := preload("res://scripts/story/dialogue.gd")
 const COLISEUM_SCENE := "res://scenes/story/coliseum.tscn"
+const INTERIOR_SCENE := "res://scenes/story/fcvt_interior.tscn"
+const INTERIOR_SCRIPT := "res://scripts/story/fcvt_interior.gd"
+const Interiors := preload("res://scripts/story/interiores_layout.gd")
 const TITLE_SCENE := "res://scenes/title.tscn"
 const ART := "res://assets/sprites/map_fcvt/"
 const MUSIC := "res://assets/audio/hall/hall_ambient.ogg"
@@ -26,7 +29,7 @@ const DOOR_DIST := 56.0
 ## Tiles por lado de cada material en suelos.png (BLOCK / 32 en tools/build_map_fcvt.py).
 const BLOCK_TILES := 8
 
-## Cómo se llegó: "" desde el coliseo; o el id de un interior para aparecer en su puerta (futuro).
+## Cómo se llegó: "" desde el coliseo; o el id de un interior (fcvt_interior.gd) para aparecer en su puerta.
 static var entry: String = ""
 
 var L: Dictionary = Layout.LAYOUT
@@ -389,10 +392,17 @@ func _unhandled_input(event: InputEvent) -> void:
 	enter_door(d)
 
 
-## Por ahora las zonas interiores no existen: aviso de "próximamente".
+## Puerta con sala (interiores_layout.gd) -> esa sala; si no, aviso de cerrado / próximamente.
 func enter_door(d: Dictionary) -> void:
 	if d["to"] == null:
 		_banner.show_text(d["where"].to_upper(), "Cerrado")
+	elif Interiors.DATA["rooms"].has(d["to"]):
+		_going = true
+		Dialogue.lock_players(get_tree(), true)
+		load(INTERIOR_SCRIPT).room_id = d["to"]
+		if _music:
+			create_tween().tween_property(_music, "volume_db", -40.0, 0.5)
+		_hud.fade_to(INTERIOR_SCENE)
 	else:
 		_banner.show_text(d["label"].to_upper(), "Próximamente: esta zona sigue en construcción")
 

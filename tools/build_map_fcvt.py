@@ -266,8 +266,92 @@ def write_props():
     print("objetos de grokbot:", n)
 
 
+# ------------------------------------------------------------------ interiores (mapas específicos)
+ZSRC = os.path.join(ROOT, "referencias_animacion", "_entregas_runway", "zonas_fcvt")
+## orden del atlas pisos.png (igual que FLOORS en scripts/story/fcvt_interior.gd)
+FLOORS = ["piso_lab", "piso_alfombra", "piso_madera", "piso_grava", "piso_ceramica", "vereda"]
+FLOOR_BASE = {"piso_lab": (204, 207, 212), "piso_alfombra": (120, 38, 44), "piso_madera": (172, 120, 70),
+              "piso_grava": (168, 158, 138), "piso_ceramica": (232, 236, 238)}
+WALLS = ["pared_lab_comp", "pared_auditorio", "pared_invernadero", "pared_lab_bio"]
+## ancho de UNA copia de cada pieza en px del juego (las mesas largas o filas de butacas se repiten)
+UNIT_W = {"butacas": 192, "peceras_chicas": 32}
+
+
+def _proc_floor(m):
+    base = FLOOR_BASE[m]
+    img = _noise_tile(base, [_shade(base, 0.95), _shade(base, 1.04)], sum(map(ord, m)), 2, 0.25)
+    d = ImageDraw.Draw(img)
+    if m in ("piso_lab", "piso_ceramica"):
+        for i in range(0, PROC, 32):
+            d.line([i, 0, i, PROC], fill=_shade(base, 0.85))
+            d.line([0, i, PROC, i], fill=_shade(base, 0.85))
+    if m == "piso_madera":
+        for y in range(0, PROC, 12):
+            d.line([0, y, PROC, y], fill=_shade(base, 0.7))
+    return img
+
+
+def write_interiors():
+    src = os.path.join(ROOT, "tools", "interiores_layout.json")
+    with open(src, encoding="utf-8") as f:
+        data = json.load(f)
+    gd = os.path.join(ROOT, "scripts", "story", "interiores_layout.gd")
+    with open(gd, "w", encoding="utf-8", newline="\n") as f:
+        f.write("extends RefCounted\n## GENERADO por tools/build_map_fcvt.py desde tools/interiores_layout.json (no editar a mano:\n"
+                "## cambiar tools/interiores_fcvt.py y volver a correr los dos scripts). Unidades = tiles de 32 px.\n\n")
+        f.write("const DATA := " + json.dumps(data, ensure_ascii=False) + "\n")
+    # pisos
+    atlas = Image.new("RGB", (BLOCK * 4, BLOCK * 2))
+    used = []
+    for i, m in enumerate(FLOORS):
+        img = None
+        p = os.path.join(ZSRC, m + ".png") if m != "vereda" else os.path.join(SRC, "suelo_vereda.png")
+        if os.path.exists(p):
+            im = Image.open(p).convert("RGB")
+            s = min(im.size)
+            im = im.crop(((im.width - s) // 2, (im.height - s) // 2, (im.width + s) // 2, (im.height + s) // 2))
+            img = im.resize((BLOCK, BLOCK), Image.BOX)
+            used.append(m)
+        elif m == "vereda":
+            img = procedural("vereda").resize((BLOCK, BLOCK), Image.NEAREST)
+        else:
+            img = _proc_floor(m).resize((BLOCK, BLOCK), Image.NEAREST)
+        atlas.paste(img, ((i % 4) * BLOCK, (i // 4) * BLOCK))
+    atlas.save(os.path.join(OUT, "pisos.png"))
+    # paredes: tira de 96 px de alto (3 tiles), repetible
+    nw = 0
+    for w in WALLS:
+        p = os.path.join(ZSRC, w + ".png")
+        if os.path.exists(p):
+            im = Image.open(p).convert("RGB")
+            im.resize((96, round(96 * im.height / im.width)), Image.BOX).crop((0, 0, 96, 96)).save(os.path.join(OUT, w + ".png"))
+            nw += 1
+    # muebles: ancho de una copia = ancho de la primera aparición en el layout (o UNIT_W)
+    unit = {}
+    for room in data["rooms"].values():
+        for o in room["objects"]:
+            unit.setdefault(o[0], o[3] * 32)
+    unit.update(UNIT_W)
+    sheets = {}
+    for k, v in data["pieces"].items():
+        sheets.setdefault(v[0], {})[v[1]] = k
+    npz = 0
+    for sheet, items in sheets.items():
+        p = os.path.join(ZSRC, sheet + ".png")
+        if not os.path.exists(p):
+            continue
+        im = Image.open(p).convert("RGB")
+        cw, ch = im.width // 4, im.height // 2
+        for idx, k in items.items():
+            cell = im.crop(((idx % 4) * cw, (idx // 4) * ch, (idx % 4 + 1) * cw, (idx // 4 + 1) * ch))
+            _fit(_cut_mint(cell), unit[k]).save(os.path.join(OUT, "zona_%s.png" % k))
+            npz += 1
+    print("interiores: layout, pisos.png (grokbot: %s), paredes %d, muebles %d" % (", ".join(used) or "ninguno", nw, npz))
+
+
 if __name__ == "__main__":
     write_layout()
     write_atlas()
     write_buildings()
     write_props()
+    write_interiors()
