@@ -65,7 +65,7 @@ def _noise_tile(base, shades, seed, px=2, density=0.35):
 def procedural(mat):
     if mat == "pasto" or mat == "bosque" or mat == "cesped":
         base = {"pasto": (112, 160, 78), "bosque": (88, 128, 62), "cesped": (92, 156, 74)}[mat]
-        img = _noise_tile(base, [_shade(base, 0.88), _shade(base, 1.1), _shade(base, 0.8)], hash(mat) & 0xFFFF)
+        img = _noise_tile(base, [_shade(base, 0.88), _shade(base, 1.1), _shade(base, 0.8)], sum(map(ord, mat)))
         d = ImageDraw.Draw(img)
         rnd = random.Random(5 + len(mat))
         for _ in range(26):  # matitas
