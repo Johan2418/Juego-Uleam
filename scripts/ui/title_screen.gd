@@ -1,7 +1,8 @@
 extends Control
 ## Portada (sin nombre todavía): de noche, la fachada de la universidad iluminada por reflectores
 ## y delante las SOMBRAS de los 9 bosses (siluetas sacadas de sus estatuas, con luz de borde de su color).
-## "PRESIONA START" -> menú 1 JUGADOR / 2 JUGADORES -> selección de personaje.
+## "PRESIONA START" -> modo (HISTORIA / HISTORIA ABIERTA / ESTRELLAS PERDIDAS) -> 1 JUGADOR / 2 JUGADORES
+## -> selección de personaje.
 ## Arte: si existe assets/sprites/title/title_bg.png (fachada pintada por grokbot) se usa en lugar
 ## del edificio dibujado por código.
 ## Escena: scenes/title.tscn (escena principal del proyecto).
@@ -28,10 +29,17 @@ const LINEUP := [
 	["deadbeef", 640, 700, 1.22, Color(1.0, 0.3, 0.2)],
 ]
 const OPTIONS := ["1 JUGADOR", "2 JUGADORES"]
+## Modos de juego: [id de GameState.mode, nombre, descripción]
+const MODES := [
+	["story", "HISTORIA", "Sudo te enseña lo básico y te pone a prueba. La historia se abre a medida que avanzas."],
+	["story_open", "HISTORIA ABIERTA", "La misma historia con todo desbloqueado."],
+	["lost_stars", "ESTRELLAS PERDIDAS", "Los 9 jefes del Salón de las Facultades, cuando quieras."],
+]
 
 var _t := 0.0
-var _phase := "press"     # press -> menu -> going
+var _phase := "press"     # press -> mode -> menu -> going
 var _sel := 0
+var _mode_sel := 0
 var _p1_device := -1
 var _bg: Backdrop
 var _front: Front
@@ -113,9 +121,28 @@ func _input(event: InputEvent) -> void:
 	if _phase == "press":
 		if pressed:
 			_p1_device = InputSetup.event_device(event)
-			_phase = "menu"
+			_phase = "mode"
+			_mode_sel = maxi(0, _mode_index(GameState.mode))
 			_front.pop = 1.0
 			get_viewport().set_input_as_handled()
+		return
+	if _phase == "mode":
+		if event.is_action_pressed("move_up") or event.is_action_pressed("ui_up"):
+			_mode_sel = (_mode_sel + MODES.size() - 1) % MODES.size()
+			_front.pop = 0.6
+		elif event.is_action_pressed("move_down") or event.is_action_pressed("ui_down"):
+			_mode_sel = (_mode_sel + 1) % MODES.size()
+			_front.pop = 0.6
+		elif _is_accept(event):
+			GameState.mode = str(MODES[_mode_sel][0])
+			_phase = "menu"
+			_sel = 0
+			_front.pop = 1.0
+		elif event.is_action_pressed("back"):
+			_phase = "press"
+		else:
+			return
+		get_viewport().set_input_as_handled()
 		return
 	# menú
 	if event.is_action_pressed("move_up") or event.is_action_pressed("ui_up"):
@@ -124,14 +151,25 @@ func _input(event: InputEvent) -> void:
 	elif event.is_action_pressed("move_down") or event.is_action_pressed("ui_down"):
 		_sel = (_sel + 1) % OPTIONS.size()
 		_front.pop = 0.6
-	elif event.is_action_pressed("interact") or event.is_action_pressed("action_primary") or event.is_action_pressed("ui_accept") \
-			or (event is InputEventJoypadButton and event.pressed and (event as InputEventJoypadButton).button_index == JOY_BUTTON_START):
+	elif _is_accept(event):
 		_choose()
 	elif event.is_action_pressed("back"):
-		_phase = "press"
+		_phase = "mode"
 	else:
 		return
 	get_viewport().set_input_as_handled()
+
+
+func _is_accept(event: InputEvent) -> bool:
+	return event.is_action_pressed("interact") or event.is_action_pressed("action_primary") or event.is_action_pressed("ui_accept") \
+			or (event is InputEventJoypadButton and event.pressed and (event as InputEventJoypadButton).button_index == JOY_BUTTON_START)
+
+
+func _mode_index(id: String) -> int:
+	for i in MODES.size():
+		if MODES[i][0] == id:
+			return i
+	return -1
 
 
 func _choose() -> void:
@@ -325,8 +363,16 @@ class Front extends Node2D:
 			if fmod(t, 1.1) < 0.75:
 				Style.title(self, Vector2(640, 610), "PRESIONA START", 40, Color(1.0, 0.92, 0.35), Color(0.08, 0.04, 0.12), HORIZONTAL_ALIGNMENT_CENTER, 800)
 			Style.title(self, Vector2(640, 650), "Enter  ·  A", 18, Color(0.85, 0.85, 0.95), Color(0.05, 0.03, 0.1), HORIZONTAL_ALIGNMENT_CENTER, 400, 0.0)
+		elif phase == "mode":
+			var msel: int = screen.get("_mode_sel")
+			for i in MODES.size():
+				var y := 560.0 + i * 50.0
+				_option(y, str(MODES[i][1]), i == msel, 30, 26, 480)
+			Style.title(self, Vector2(640, 708), str(MODES[msel][2]), 16, Color(0.8, 0.85, 1.0), Color(0.05, 0.03, 0.1), HORIZONTAL_ALIGNMENT_CENTER, 1100, 0.0)
 		else:
 			var sel: int = screen.get("_sel")
+			var mname: String = GameState.MODE_NAMES.get(GameState.mode, "")
+			Style.title(self, Vector2(640, 532), mname, 20, Color(0.75, 0.9, 1.0), Color(0.05, 0.03, 0.1), HORIZONTAL_ALIGNMENT_CENTER, 600, 0.0)
 			for i in OPTIONS.size():
 				var y := 585.0 + i * 58.0
 				var on := i == sel
@@ -344,3 +390,15 @@ class Front extends Node2D:
 				Style.title(self, Vector2(640, 706), "Pantalla compartida: si se alejan, se divide sola", 16, Color(0.8, 0.85, 1.0), Color(0.05, 0.03, 0.1), HORIZONTAL_ALIGNMENT_CENTER, 700, 0.0)
 		if flash > 0.0:
 			draw_rect(Rect2(0, 0, 1280, 720), Color(1, 1, 1, flash * 0.6))
+
+	## Una opción del menú con su marco inclinado y la flecha si está elegida.
+	func _option(y: float, text: String, on: bool, big: int, small: int, w: float) -> void:
+		var r := Rect2(640 - w * 0.5, y - 38, w, 46)
+		if on:
+			var rr := r.grow(6.0 * pop)
+			draw_colored_polygon(Style.slanted(rr, 18), Color(0.05, 0.03, 0.12, 0.85))
+			draw_polyline(Style.slanted(rr, 18) + PackedVector2Array([Style.slanted(rr, 18)[0]]), Color(1.0, 0.85, 0.3), 3.0)
+			var ax := r.position.x - 20.0 + sin(t * 8.0) * 5.0
+			draw_colored_polygon(PackedVector2Array([Vector2(ax, y - 25), Vector2(ax + 16, y - 15), Vector2(ax, y - 5)]), Color(1.0, 0.85, 0.3))
+		Style.title(self, Vector2(640, y), text, big if on else small,
+			Color(1.0, 0.92, 0.35) if on else Color(0.7, 0.7, 0.85), Color(0.08, 0.04, 0.12), HORIZONTAL_ALIGNMENT_CENTER, w)

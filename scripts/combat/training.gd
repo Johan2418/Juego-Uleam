@@ -5,6 +5,8 @@ extends Node2D
 ## Al terminar se abre la puerta al Salón de las Facultades (los bosses). Si ya se terminó antes,
 ## la puerta está abierta; manteniendo interact 1 s en la puerta se salta el entrenamiento.
 ## Escena: scenes/training.tscn. Esc vuelve a la portada.
+## El modo Historia usa este mismo coliseo con Sudo de guía: scripts/story/story_coliseum.gd lo extiende
+## y cambia los ganchos (_lesson_started, _training_complete, _update_door, door_* e instruction).
 
 const Coop := preload("res://scripts/coop.gd")
 const DummyScene := preload("res://scenes/combat/dummy_enemy.tscn")
@@ -161,6 +163,7 @@ func _advance(amount: float) -> void:
 		_lesson += 1
 		_ui.cheer()
 		var id := lesson_id()
+		_lesson_started(id)
 		if id == "parry" or id == "counter":
 			_sparring.set("attacks", true)
 		if id == "ultimate":
@@ -169,11 +172,21 @@ func _advance(amount: float) -> void:
 				cc.call("debug_fill_meter")
 		if _lesson >= LESSONS.size():
 			_sparring.set("attacks", true)
-			if not _done:
-				_done = true
-				GameState.training_done = true
-				GameState.save_progress()
-				_ui.unlocked()
+			_training_complete()
+
+
+## Gancho: empezó la lección `id` ("" = se terminaron todas).
+func _lesson_started(_id: String) -> void:
+	pass
+
+
+## Gancho: se completó la última lección.
+func _training_complete() -> void:
+	if not _done:
+		_done = true
+		GameState.training_done = true
+		GameState.save_progress()
+		_ui.unlocked()
 
 
 func _process(delta: float) -> void:
@@ -210,7 +223,11 @@ func _process(delta: float) -> void:
 			_locker_near = true
 	if _locker:
 		_locker.set("near", _locker_near and not _going)
-	# puerta al salón
+	_update_door(delta)
+
+
+## Puerta al salón: cerca + interact (mantener 1 s para saltar el entrenamiento si no está terminado).
+func _update_door(delta: float) -> void:
 	_door_near = false
 	for p in players:
 		if is_instance_valid(p) and (p as Node2D).global_position.distance_to(DOOR_POS + Vector2(0, 70)) < 110.0:
@@ -233,7 +250,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		_going = true
 		var menu_script = load("res://scripts/ui/character_menu.gd")
-		menu_script.return_scene = SELF_SCENE
+		menu_script.return_scene = scene_file_path if scene_file_path != "" else SELF_SCENE
 		get_tree().change_scene_to_file(MENU_SCENE)
 
 
@@ -284,12 +301,30 @@ func _go_hall() -> void:
 	tw.tween_callback(func() -> void: get_tree().change_scene_to_file(HALL_SCENE))
 
 
+## Puerta: ¿abierta?, letrero y texto de ayuda al acercarse.
+func door_open() -> bool:
+	return _done
+
+
+func door_title() -> String:
+	return "SALÓN DE LAS FACULTADES"
+
+
+func door_prompt() -> String:
+	return "%s  entrar" % GameState.btn("interact") if _done else "Mantén %s para saltar el entrenamiento" % GameState.btn("interact")
+
+
 ## Texto de la instrucción con el botón de cada jugador ("J / X").
 func instruction() -> String:
 	var l := lesson()
 	if l.is_empty():
 		return "¡Listo! Ve a la puerta del fondo: el Salón de las Facultades"
-	var s := str(l[2])
+	return keys_in(str(l[2]))
+
+
+## Cambia cada {acción} del texto por su botón ("[J]", o "[J / X]" con 2 jugadores).
+func keys_in(text: String) -> String:
+	var s := text
 	var i := s.find("{")
 	while i >= 0:
 		var j := s.find("}", i)
@@ -378,7 +413,7 @@ class Door extends Node2D:
 		z_index = -5
 
 	func _process(delta: float) -> void:
-		_open = move_toward(_open, 1.0 if bool(room.get("_done")) else 0.0, delta * 1.5)
+		_open = move_toward(_open, 1.0 if bool(room.call("door_open")) else 0.0, delta * 1.5)
 		queue_redraw()
 
 	func _draw() -> void:
@@ -402,12 +437,12 @@ class Door extends Node2D:
 					draw_circle(p, 5, Color(0.6, 0.62, 0.7))
 					draw_circle(p, 2.5, Color(0.25, 0.25, 0.3))
 			draw_rect(Rect2(-12, -78, 24, 22), Color(0.85, 0.7, 0.2))
-		Style.title(self, Vector2(0, -160), "SALÓN DE LAS FACULTADES", 22, Color(1.0, 0.9, 0.5), Color(0.1, 0.05, 0.02), HORIZONTAL_ALIGNMENT_CENTER, 400)
+		Style.title(self, Vector2(0, -160), str(room.call("door_title")), 22, Color(1.0, 0.9, 0.5), Color(0.1, 0.05, 0.02), HORIZONTAL_ALIGNMENT_CENTER, 400)
 		if bool(room.get("_door_near")):
-			var msg := "%s  entrar" % GameState.btn("interact") if bool(room.get("_done")) else "Mantén %s para saltar el entrenamiento" % GameState.btn("interact")
+			var msg := str(room.call("door_prompt"))
 			Style.title(self, Vector2(0, 40 + sin(t * 5.0) * 2.0), msg, 18, Color.WHITE, Color(0.05, 0.03, 0.1), HORIZONTAL_ALIGNMENT_CENTER, 500, 0.0)
 			var sk: float = room.get("_skip")
-			if not bool(room.get("_done")) and sk > 0.0:
+			if not bool(room.call("door_open")) and sk > 0.0:
 				draw_rect(Rect2(-80, 52, 160, 8), Color(0, 0, 0, 0.7))
 				draw_rect(Rect2(-80, 52, 160 * clampf(sk / SKIP_HOLD, 0.0, 1.0), 8), Color(1.0, 0.85, 0.3))
 

@@ -102,6 +102,12 @@ const WALL := 40.0
 
 ## true = reintento: se salta la aparición larga y la presentación.
 static var retry: bool = false
+## Modo Historia (pelea contra Sudo desde el coliseo): Sudo no muere (spare), al ganar habla
+## y se vuelve al coliseo en vez de mostrar la pantalla de victoria.
+static var story: bool = false
+## Escena a la que se vuelve con Esc / al terminar (Estrellas perdidas: el Salón).
+static var return_scene: String = CAMPUS_SCENE
+const Dialogue := preload("res://scripts/story/dialogue.gd")
 
 var player: CharacterBody2D
 ## 1 o 2 jugadores (player = el primero).
@@ -158,7 +164,7 @@ func _ready() -> void:
 	_vignette.kind = boss_kind
 	add_child(_vignette)
 	_build_walls()
-	players = Coop.spawn(self, Vector2(0, 230), CAMPUS_SCENE)
+	players = Coop.spawn(self, Vector2(0, 230), return_scene)
 	player = players[0]
 	for pl in players:
 		pl.set("ko_mode", players.size() > 1)
@@ -174,6 +180,8 @@ func _ready() -> void:
 	boss.name = "Boss"
 	boss.position = Vector2(0, -40)
 	boss.set("arena_rect", ARENA)
+	if story and "spare" in boss:
+		boss.set("spare", true)
 	add_child(boss)
 	# con 2 jugadores se conectan los dos (parry, etc.); el objetivo inicial es el jugador 1
 	for i in range(players.size() - 1, -1, -1):
@@ -697,6 +705,8 @@ func _check_team_down() -> void:
 
 func _lose() -> void:
 	_over = true
+	if story:
+		load(STORY_COLISEUM).entry = "after_lose"
 	boss.call("pause_ai")
 	_music_end("lose")
 	_fighting = false
@@ -745,6 +755,9 @@ func _on_victory() -> void:
 	var secs := int((Time.get_ticks_msec() - _t0) / 1000.0)
 	var rank := "S" if _hits_taken <= 2 else ("A" if _hits_taken <= 5 else ("B" if _hits_taken <= 9 else "C"))
 	GameState.record_victory(boss_kind, rank, secs)   # el salón dora la estatua
+	if story:
+		await _story_victory(rank, secs)
+		return
 	# momento de la victoria: zoom a los jugadores con luz dorada
 	Epic.cam_zoom(get_tree(), 1.2, 0.8)
 	Epic.flash(self, Color(1, 0.95, 0.7), 0.35, 0.5)
@@ -809,12 +822,44 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_tree().reload_current_scene.call_deferred()
 	elif event.is_action_pressed("back"):
 		get_viewport().set_input_as_handled()
-		get_tree().change_scene_to_file.call_deferred(CAMPUS_SCENE)
+		get_tree().change_scene_to_file.call_deferred(return_scene)
+
+
+## Coliseo de la Historia (se carga en tiempo de ejecución para no hacer un preload circular).
+const STORY_COLISEUM := "res://scripts/story/story_coliseum.gd"
+
+
+## Historia: Sudo se queda en pie, dice que estás listo y se vuelve al coliseo (la historia sigue).
+func _story_victory(rank: String, secs: int) -> void:
+	GameState.story_set("sudo_beaten", true)
+	GameState.story_set("tutorial_done", true)
+	Epic.cam_zoom(get_tree(), 1.15, 0.8)
+	await get_tree().create_timer(0.6).timeout
+	var d: Node = Dialogue.say(self, [
+		["SUDO", "Uff... ¡Alto, alto! Suficiente.", "tired"],
+		["SUDO", "Rango %s en %d:%02d. No lo voy a negar: me sorprendiste." % [rank, secs / 60, secs % 60], "surprised"],
+		["SUDO", "Lo que viene allá afuera no va a ser una charla. Pero ya tienes lo que necesitas.", "serious"],
+		["SUDO", "Estás listo. Sigue con la historia; si quieres repasar o medirte otra vez conmigo, aquí estaré.", "proud"],
+	])
+	await d.finished
+	load(STORY_COLISEUM).entry = "after_win"
+	var layer := CanvasLayer.new()
+	layer.layer = 40
+	add_child(layer)
+	var fade := ColorRect.new()
+	fade.color = Color(0, 0, 0, 0)
+	fade.size = Vector2(1280, 720)
+	fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(fade)
+	var tw := fade.create_tween()
+	tw.tween_property(fade, "color:a", 1.0, 0.8)
+	await tw.finished
+	get_tree().change_scene_to_file(return_scene)
 
 
 ## "R reintentar · Esc volver" o "Start reintentar · Select volver" según el control.
 func _end_keys(word: String) -> String:
-	return "%s %s  ·  %s volver al salón" % [GameState.btn("retry"), word, GameState.btn("back")]
+	return "%s %s  ·  %s %s" % [GameState.btn("retry"), word, GameState.btn("back"), "volver al coliseo" if story else "volver al salón"]
 
 
 ## Piso de invernadero/laboratorio (provisional).

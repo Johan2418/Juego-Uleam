@@ -30,6 +30,15 @@ var devices: Array = [-1, 0]
 ## Ya terminó la sala de entrenamiento alguna vez (la puerta al salón queda abierta).
 var training_done: bool = false
 
+## Modo de juego elegido en la portada:
+##   "story"      Historia: tutorial de Sudo -> pelea contra Sudo -> la historia sigue (se desbloquea al avanzar).
+##   "story_open" Historia abierta: la misma historia con todo desbloqueado.
+##   "lost_stars" Estrellas perdidas: los 9 bosses de siempre (entrenamiento -> Salón de las Facultades).
+var mode: String = "lost_stars"
+const MODE_NAMES := {"story": "HISTORIA", "story_open": "HISTORIA ABIERTA", "lost_stars": "ESTRELLAS PERDIDAS"}
+## Progreso de la historia por modo: "story"/"story_open" -> {"tutorial_done": bool, "sudo_beaten": bool, "sudo_talks": int}
+var story: Dictionary = {}
+
 
 func _ready() -> void:
 	InputSetup.ensure()
@@ -143,6 +152,10 @@ func save_progress() -> void:
 		for slot in lo.keys():
 			cfg.set_value("loadout", "%s.%s" % [c, slot], str(lo[slot]))
 	cfg.set_value("misc", "training_done", training_done)
+	for m in story.keys():
+		var st: Dictionary = story[m]
+		for k in st.keys():
+			cfg.set_value("story_" + str(m), str(k), st[k])
 	var err := cfg.save(PROGRESS_PATH)
 	if err != OK:
 		push_warning("GameState: no se pudo guardar el progreso (%s)" % error_string(err))
@@ -151,10 +164,18 @@ func save_progress() -> void:
 func load_progress() -> void:
 	bosses_defeated.clear()
 	loadout.clear()
+	story.clear()
 	var cfg := ConfigFile.new()
 	if cfg.load(PROGRESS_PATH) != OK:
 		return
 	training_done = bool(cfg.get_value("misc", "training_done", false))
+	story.clear()
+	for m in ["story", "story_open"]:
+		if cfg.has_section("story_" + m):
+			var st := {}
+			for k in cfg.get_section_keys("story_" + m):
+				st[k] = cfg.get_value("story_" + m, k)
+			story[m] = st
 	if cfg.has_section("loadout"):
 		for key in cfg.get_section_keys("loadout"):
 			var parts2 := str(key).split(".")
@@ -174,10 +195,12 @@ func load_progress() -> void:
 const Techniques := preload("res://scripts/combat/techniques.gd")
 
 
-## ¿Ya se consiguió esta técnica? (se vence a su boss)
+## ¿Ya se consiguió esta técnica? (se vence a su boss; en Historia abierta están todas)
 func tech_unlocked(id: String) -> bool:
 	if id == "":
 		return true
+	if mode == "story_open":
+		return not Techniques.info(id).is_empty()
 	var d: Dictionary = Techniques.info(id)
 	return not d.is_empty() and is_defeated(str(d["boss"]))
 
@@ -196,3 +219,34 @@ func equip(class_id: String, slot: String, id: String) -> void:
 		loadout[class_id] = {}
 	loadout[class_id][slot] = id
 	save_progress()
+
+
+# --- Modos de juego e historia -----------------------------------------------------
+
+func is_story() -> bool:
+	return mode == "story" or mode == "story_open"
+
+
+## Todo desbloqueado (Historia abierta).
+func all_unlocked() -> bool:
+	return mode == "story_open"
+
+
+## Valor guardado de la historia del modo actual.
+func story_get(key: String, default: Variant = false) -> Variant:
+	var st: Dictionary = story.get(mode, {})
+	return st.get(key, default)
+
+
+func story_set(key: String, value: Variant) -> void:
+	if not is_story():
+		return
+	if not story.has(mode):
+		story[mode] = {}
+	story[mode][key] = value
+	save_progress()
+
+
+## ¿Ya se puede seguir con la historia después de Sudo? (abierta: siempre)
+func story_past_sudo() -> bool:
+	return all_unlocked() or bool(story_get("sudo_beaten", false))

@@ -2,7 +2,7 @@ extends Node
 ## Carga todos los scripts del proyecto y avisa los que no compilan.
 func _ready() -> void:
 	var bad := 0
-	for dir in ["res://scripts/combat/", "res://scripts/", "res://scripts/ui/", "res://autoload/"]:
+	for dir in ["res://scripts/combat/", "res://scripts/", "res://scripts/ui/", "res://scripts/story/", "res://autoload/"]:
 		for f in DirAccess.get_files_at(dir):
 			if f.ends_with(".gd"):
 				var s: Script = load(dir + f)

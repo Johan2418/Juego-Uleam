@@ -10,6 +10,8 @@ extends Control
 const Style := preload("res://scripts/ui/ui_style.gd")
 const InputSetup := preload("res://scripts/input_setup.gd")
 const TRAINING_SCENE := "res://scenes/training.tscn"
+## Historia / Historia abierta: el coliseo con Sudo (tutorial guiado y su pelea).
+const STORY_SCENE := "res://scenes/story/coliseum.tscn"
 const TITLE_SCENE := "res://scenes/title.tscn"
 const PORTRAIT := "res://assets/sprites/portraits/%s_select%s.png"
 
@@ -185,7 +187,7 @@ func _check_all_ready() -> void:
 		GameState.setup_coop(true, int(_pl[0]["device"]), int(_pl[1]["device"]))
 	_hud.go = 1.0
 	await get_tree().create_timer(1.1).timeout
-	_leave(TRAINING_SCENE)
+	_leave(STORY_SCENE if GameState.is_story() else TRAINING_SCENE)
 
 
 func _leave(scene: String) -> void:
