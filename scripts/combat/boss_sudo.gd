@@ -217,6 +217,9 @@ const ANIMS := {
 	"throw": [["throw_0"], 1.0, false],
 	"push": [["push_0"], 1.0, false],
 	"victory": [["victory_0", "laugh_0"], 2.5, true],
+	# modo Historia (hoja boss_sudo_guide8): ¡ALTO! con la palma y pulgar arriba
+	"halt": [["halt_0"], 1.0, false],
+	"thumb": [["thumb_0"], 1.0, false],
 }
 ## Si faltan las poses de poder (hojas viejas), se usan estas.
 const POSE_FALLBACK := {"charge": "crouch", "shout": "laugh", "leap": "dash", "slam": "stomp", "invoke": "summon", "throw": "point", "push": "point", "victory": "laugh"}
@@ -2160,13 +2163,13 @@ func _spare_finisher() -> void:
 	_death_pose = "stand"
 	body.mood = 0
 	await get_tree().create_timer(0.6).timeout
-	_death_pose = "raise"
+	_death_pose = "halt" if Spr.tex("boss_sudo_halt_0") else "raise"
 	_click()
 	screen.mode = "welcome"
 	_say("¡ALTO! ¡Suficiente!", Color(0.3, 0.9, 0.55), 1.8)
 	Final.title(self, "PRUEBA SUPERADA", Color(0.45, 1.0, 0.65), "sudo: acceso concedido", 2.2)
 	await get_tree().create_timer(1.9).timeout
-	_death_pose = "stand"
+	_death_pose = "thumb" if Spr.tex("boss_sudo_thumb_0") else "stand"
 	await get_tree().create_timer(0.5).timeout
 
 

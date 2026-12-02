@@ -4,7 +4,7 @@
 > **Regla de oro:** ANTES de tocar nada, lee este archivo completo. AL TERMINAR cada tarea (o antes de que se corte la sesión), actualiza las secciones **Estado actual**, **Trabajo en curso** y **Bitácora**. Si no queda escrito aquí, la otra sesión no lo sabe.
 
 - Ruta del archivo: `C:\Users\leopo\Documents\Juegos\Godot\prototipo\CONTEXTO_PROYECTO.md`
-- Última actualización: 2026-12-02 ~06:30 — MODOS DE JUEGO (Historia / Historia abierta / Estrellas perdidas) + tutorial de Sudo y su prueba (sesión cloud de Claude; rama GitHub `modos-historia`, PC al día)
+- Última actualización: 2026-12-02 ~09:55 (Bogotá) — modos de juego + Sudo guía con sprites de grokbot integrados (sesión cloud de Claude; rama GitHub `modos-historia`, PR #1, PC al día)
 
 ---
 
@@ -127,7 +127,7 @@ J ataque leve (combo) · K especial (cooldown) · L parry · Espacio ultimate (m
 - Después: el coliseo es el punto de partida de la historia: hablar con Sudo = repetir el tutorial o pelear; la puerta del fondo "LA HISTORIA CONTINÚA" (cerrada en Historia hasta vencer a Sudo) por ahora solo muestra "CAPÍTULO 1 · Próximamente" (falta que Johan defina la historia).
 - Progreso de la historia por modo en `user://progress.cfg`, secciones `story_story` / `story_story_open` (`tutorial_done`, `sudo_beaten`; `GameState.story_get/story_set/story_past_sudo`). `BossArena.return_scene` (Salón o coliseo) y `BossArena.story` se reinician al entrar desde el Salón/campus.
 - Diálogos: `scripts/story/dialogue.gd` (caja con retrato, máquina de escribir, opciones, {acción} → botón, Esc salta; `Dialogue.say(parent, [[quién, texto, ánimo]], opciones)` + `await d.finished`, `d.choice`). Retratos `assets/sprites/portraits/sudo_<ánimo>.png` (si faltan, recorta la cabeza de `boss_sudo_idle_0`).
-- Grokbot pendiente: `referencias_animacion/GROKBOT_SUDO_HISTORIA.md` + `PROMPTS_SUDO_HISTORIA.md` (R: `sudo_portraits6.png` 6 retratos; G: `boss_sudo_guide8.png` poses de guía talk/explain/clap/arms/thumb/halt). Integrar con `python tools/slice_sudo_sheets.py` (ya tiene las entradas) y mandar sus `.import` + `.godot/imported`.
+- Grokbot INTEGRADO 2026-12-02 ~09:55: `GROKBOT_SUDO_HISTORIA.md` (R `sudo_portraits6.png` → `assets/sprites/portraits/sudo_<neutral|smile|serious|proud|surprised|tired>.png`; G `boss_sudo_guide8.png` → poses `talk_0/1, explain_0, clap_0/1, arms_0, thumb_0, halt_0`, factor 0.465) recortadas con `tools/slice_sudo_sheets.py`; .import + .godot/imported enviados. En la prueba, Sudo usa `halt` (¡ALTO!) y luego `thumb`.
 - Bot: `ztest/story_test.tscn` (26/26). Video `Claude outputs/modo_historia_sudo.mp4`.
 
 
@@ -244,7 +244,7 @@ J ataque leve (combo) · K especial (cooldown) · L parry · Espacio ultimate (m
 - 23-10 ~19:10: **Machacar = un golpe por pulsación** (Johan: en algunos QTE el personaje pegaba una sola vez). `Epic.act("attack")` corta el golpe anterior y arranca uno nuevo pasando por el combo 1-2-3 (meta `epic_combo`); los pasos `mash` y `sequence` del clímax van SIN cámara lenta (antes la cámara lenta no dejaba ver cada golpe). `climax_test` cuenta los golpes (13-14 por QTE de machacar).
 - 23-10 ~20:00: **Pantallas de victoria y derrota + caído en el suelo.** `boss_arena.gd`: `_lose()` (cámara lenta 0,9 s, zoom, mundo en rojo, `stay_fallen()` a todos) y `_on_victory()` (zoom + destello) muestran `EndScreen` (clase al final de `boss_arena.gd`; `stamp` = golpe sonoro del rango; `input_ready()` bloquea reintentar hasta que termine de aparecer); `TIPS` = consejo por boss en la derrota. `player.gd`: `stay_down` + `stay_fallen()`; al llegar a 0 PV con `ko_mode`/`stay_down` usa la animación nueva `dead_<dir>` (`character_sprites.gd`: knockdown8 poses 0-3, o la pose de caído) que NO se levanta. Bot `ztest/end_test.tscn` (1P y 2P). Video `Claude outputs/pantallas_fin.mp4`.
 
-**SIGUIENTE (2026-12-02):** Johan prueba los modos en el editor y manda a grokbot las 2 hojas de `GROKBOT_SUDO_HISTORIA.md` (retratos primero). Falta definir qué sigue en la historia después de Sudo (la puerta del coliseo solo dice "Próximamente").
+**SIGUIENTE (2026-12-02):** Johan prueba los modos en el editor (hojas de grokbot de Sudo ya integradas). Falta definir qué sigue en la historia después de Sudo (la puerta del coliseo solo dice "Próximamente").
 
 **Siguientes pasos generales (después del Pulido 4):**
 1. Ajustar números a gusto del usuario: cooldowns, daño, ventana/cono del parry, duración de ultimates, frecuencia de ataque del dummy.
@@ -258,7 +258,8 @@ J ataque leve (combo) · K especial (cooldown) · L parry · Espacio ultimate (m
 ### 2026-12-02 — Modos de juego: Historia, Historia abierta y Estrellas perdidas; tutorial y prueba de Sudo
 - Nuevos: `scripts/story/dialogue.gd`, `sudo_npc.gd`, `story_coliseum.gd`, `scenes/story/coliseum.tscn`, `ztest/story_test.*`, `referencias_animacion/GROKBOT_SUDO_HISTORIA.md` y `PROMPTS_SUDO_HISTORIA.md`. Tocados: `game_state.gd` (modo + progreso de historia), `title_screen.gd` (menú de modos), `player_select.gd`, `training.gd` (ganchos), `boss_arena.gd` (story/return_scene/_story_victory), `boss_sudo.gd` (spare), `boss_hall.gd`, `campus.gd`, `tools/slice_sudo_sheets.py` (guide8 + retratos), `ztest/parse_all.gd`.
 - Verificado (nube, Godot 4.6.2 + xvfb): parse 0 malos, `story_test` 26/26. Video `Claude outputs/modo_historia_sudo.mp4`. Respaldo de lo reemplazado: `Claude outputs/modos_historia_backup_2026-12-02/`.
-- Pendiente: prueba de Johan, hojas de grokbot, contenido de la historia después de Sudo.
+- Pendiente: prueba de Johan, contenido de la historia después de Sudo.
+- ~09:55: integradas las 2 hojas de grokbot (retratos + poses de guía). `story_test` 26/26, video `Claude outputs/modo_historia_sudo_v2.mp4`.
 
 ### 2026-10-23 (3) — Pantallas de victoria/derrota; el derrotado se queda en el suelo
 - `EndScreen` en `boss_arena.gd`, animación `dead_<dir>`, `player.stay_fallen()`. Detalle en la sección 6. Video `Claude outputs/pantallas_fin.mp4`.
