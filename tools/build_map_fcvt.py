@@ -187,7 +187,7 @@ def write_atlas():
 
 
 # ------------------------------------------------------------------ edificios y objetos de grokbot
-def _cut_mint(im, tol=70):
+def _cut_mint(im, tol=70, crop=True):
     """Quita el fondo menta rellenando desde los bordes (no toca verdes claros de adentro, p. ej. vidrios)."""
     rgb = im.convert("RGB")
     w, h = rgb.size
@@ -213,8 +213,56 @@ def _cut_mint(im, tol=70):
             r, g, b, a = po[x, y]
             if a and alpha.getpixel((x, y)) == 0 and g > r + 25 and g > b + 15 and g > 170:
                 po[x, y] = (0, 0, 0, 0)
+    if not crop:
+        return out
     bb = out.getbbox()
     return out.crop(bb) if bb else out
+
+
+def _blobs(sheet, n=8):
+    """Recorta las n piezas de una hoja (fondo menta) por manchas conectadas, en orden de lectura
+    (fila de arriba y luego la de abajo, de izquierda a derecha). Grokbot no siempre las deja
+    centradas en la grilla 4x2, así que no se corta por celdas."""
+    full = _cut_mint(sheet, crop=False)
+    k = 4
+    small = full.getchannel("A").resize((sheet.width // k, sheet.height // k), Image.BOX).filter(ImageFilter.MaxFilter(5))
+    w, h = small.size
+    px = small.load()
+    seen = bytearray(w * h)
+    boxes = []
+    for y0 in range(h):
+        for x0 in range(w):
+            if px[x0, y0] < 20 or seen[y0 * w + x0]:
+                continue
+            st = [(x0, y0)]
+            seen[y0 * w + x0] = 1
+            x1 = x2 = x0
+            y1 = y2 = y0
+            cnt = 0
+            while st:
+                x, y = st.pop()
+                cnt += 1
+                x1, x2, y1, y2 = min(x1, x), max(x2, x), min(y1, y), max(y2, y)
+                for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                    if 0 <= nx < w and 0 <= ny < h and not seen[ny * w + nx] and px[nx, ny] >= 20:
+                        seen[ny * w + nx] = 1
+                        st.append((nx, ny))
+            boxes.append((cnt, (x1 * k, y1 * k, (x2 + 1) * k, (y2 + 1) * k)))
+    boxes = [b for _, b in sorted(boxes, reverse=True)[:n]]
+    boxes.sort(key=lambda b: (0 if (b[1] + b[3]) / 2 < sheet.height / 2 else 1, b[0]))
+    # menta encerrada (huecos dentro de una pieza, p. ej. entre las patas): fuera solo si es casi exacta
+    po = full.load()
+    for y in range(full.height):
+        for x in range(full.width):
+            r, g, b_, a = po[x, y]
+            if a and abs(r - MINT[0]) + abs(g - MINT[1]) + abs(b_ - MINT[2]) < 36:
+                po[x, y] = (0, 0, 0, 0)
+    out = []
+    for b in boxes:
+        piece = full.crop(b)
+        bb = piece.getbbox()
+        out.append(piece.crop(bb) if bb else piece)
+    return out
 
 
 ## Ancho final en píxeles del juego (se dibujan a escala 1, sin estirar en Godot).
@@ -229,6 +277,14 @@ PROP_W = {
 def _fit(im, width):
     h = max(1, round(im.height * width / im.width))
     return im.resize((width, h), Image.BOX)
+
+
+def _fit_box(im, width, max_h=None):
+    """Como _fit, pero si queda más alta que max_h se achica para no pasar esa altura."""
+    out = _fit(im, width)
+    if max_h and out.height > max_h:
+        out = im.resize((max(1, round(im.width * max_h / im.height)), max_h), Image.BOX)
+    return out
 
 
 def _widths():
@@ -318,13 +374,13 @@ def write_interiors():
             img = _proc_floor(m).resize((BLOCK, BLOCK), Image.NEAREST)
         atlas.paste(img, ((i % 4) * BLOCK, (i // 4) * BLOCK))
     atlas.save(os.path.join(OUT, "pisos.png"))
-    # paredes: tira de 96 px de alto (3 tiles), repetible
+    # paredes: tira de 96 px de alto (3 tiles), repetible en horizontal (grokbot la entrega sin costuras)
     nw = 0
     for w in WALLS:
         p = os.path.join(ZSRC, w + ".png")
         if os.path.exists(p):
             im = Image.open(p).convert("RGB")
-            im.resize((96, round(96 * im.height / im.width)), Image.BOX).crop((0, 0, 96, 96)).save(os.path.join(OUT, w + ".png"))
+            im.resize((round(96 * im.width / im.height), 96), Image.BOX).convert("RGBA").save(os.path.join(OUT, w + ".png"))
             nw += 1
     # muebles: ancho de una copia = ancho de la primera aparición en el layout (o UNIT_W)
     unit = {}
@@ -332,6 +388,14 @@ def write_interiors():
         for o in room["objects"]:
             unit.setdefault(o[0], o[3] * 32)
     unit.update(UNIT_W)
+    # alto máximo: las de pared caben en la pared; las del piso sobresalen hasta 2 tiles de su huella (vista 3/4)
+    wall_rows = data["wall_rows"]
+    max_h = {}
+    for room in data["rooms"].values():
+        for o in room["objects"]:
+            if o[0] in max_h or o[0] in UNIT_W:
+                continue
+            max_h[o[0]] = o[4] * 32 - 4 if o[2] + o[4] <= wall_rows else o[4] * 32 + 64
     sheets = {}
     for k, v in data["pieces"].items():
         sheets.setdefault(v[0], {})[v[1]] = k
@@ -340,11 +404,12 @@ def write_interiors():
         p = os.path.join(ZSRC, sheet + ".png")
         if not os.path.exists(p):
             continue
-        im = Image.open(p).convert("RGB")
-        cw, ch = im.width // 4, im.height // 2
+        found = _blobs(Image.open(p).convert("RGB"))
+        if len(found) < 8:
+            print("  ! %s: solo %d piezas detectadas" % (sheet, len(found)))
         for idx, k in items.items():
-            cell = im.crop(((idx % 4) * cw, (idx // 4) * ch, (idx % 4 + 1) * cw, (idx // 4 + 1) * ch))
-            _fit(_cut_mint(cell), unit[k]).save(os.path.join(OUT, "zona_%s.png" % k))
+            if idx < len(found):
+                _fit_box(found[idx], unit[k], max_h.get(k)).save(os.path.join(OUT, "zona_%s.png" % k))
             npz += 1
     print("interiores: layout, pisos.png (grokbot: %s), paredes %d, muebles %d" % (", ".join(used) or "ninguno", nw, npz))
 

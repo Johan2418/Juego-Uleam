@@ -24,8 +24,8 @@ PIEZAS = {
     "silla": ("props_lab_comp", 1, False, (60, 60, 70)),
     "escritorio_profe": ("props_lab_comp", 2, True, (140, 100, 60)),
     "rack": ("props_lab_comp", 3, True, (40, 44, 52)),
-    "impresora": ("props_lab_comp", 4, True, (200, 200, 200)),
-    "pizarra": ("props_lab_comp", 5, False, (240, 240, 240)),
+    "impresora": ("props_lab_comp", 5, True, (200, 200, 200)),  # grokbot dibujó la pizarra antes que la impresora
+    "pizarra": ("props_lab_comp", 4, False, (240, 240, 240)),
     "planta": ("props_lab_comp", 6, True, (60, 140, 60)),
     "aire": ("props_lab_comp", 7, False, (220, 220, 220)),
     # auditorio
@@ -67,7 +67,7 @@ INTERIORES = {
         "name": "Lab. de cómputo", "building": "FACCI", "size": [34, 24], "floor": "piso_lab",
         "wall": "pared_lab_comp",
         "objects": (
-            [["escritorio_profe", 15, 4, 4, 2], ["pizarra", 14, 0, 6, 3], ["aire", 5, 0, 2, 1], ["aire", 26, 0, 2, 1], ["impresora", 2, 4, 2, 1],
+            [["escritorio_profe", 15, 4, 4, 2], ["pizarra", 15, 0, 4, 3], ["aire", 5, 0, 2, 1], ["aire", 26, 0, 2, 1], ["impresora", 2, 4, 2, 1],
              ["rack", 27, 3, 2, 2], ["rack", 29, 3, 2, 2], ["rack", 31, 3, 2, 2],
              ["planta", 1, 21, 1, 1], ["planta", 32, 21, 1, 1], ["planta", 13, 4, 1, 1]]
             + rows("mesa_pc", [3, 8, 20, 25], [9, 13, 17], 5, 2)
@@ -80,7 +80,7 @@ INTERIORES = {
         "wall": "pared_auditorio", "stage": [5, 3, 26, 6], "stage_floor": "piso_madera",
         "objects": (
             [["podio", 9, 4, 2, 2], ["mesa_panel", 15, 4, 6, 2], ["bandera_ec", 25, 3, 1, 2], ["bandera_u", 27, 3, 1, 2],
-             ["parlante", 5, 3, 1, 2], ["parlante", 30, 3, 1, 2], ["pantalla", 14, 0, 8, 3],
+             ["parlante", 5, 3, 1, 2], ["parlante", 30, 3, 1, 2], ["pantalla", 16, 0, 4, 3],
              ["maceta", 1, 25, 1, 1], ["maceta", 34, 25, 1, 1]]
             + rows("butacas", [4, 20], [11, 13, 15, 17, 19, 21], 12, 1)),
         "zones": [["Escenario", 5, 3, 26, 6], ["Pasillos", 2, 10, 32, 13], ["Entrada", 2, 23, 32, 4]],
@@ -101,8 +101,8 @@ INTERIORES = {
         "name": "Lab. de biología marina", "building": "Ciencias del Mar", "size": [34, 24], "floor": "piso_ceramica",
         "wall": "pared_lab_bio",
         "objects": (
-            [["pecera_grande", 2, 4, 7, 2], ["pecera_grande", 25, 4, 7, 2], ["lavabo", 12, 4, 4, 1], ["cartel_peces", 9, 0, 3, 2], ["cartel_peces", 22, 0, 3, 2],
-             ["estante_frascos", 18, 3, 3, 2], ["tanque_cilindro", 15, 11, 4, 3], ["esqueleto", 15, 18, 4, 2],
+            [["pecera_grande", 2, 4, 7, 2], ["pecera_grande", 25, 4, 7, 2], ["lavabo", 12, 4, 4, 1], ["cartel_peces", 9, 0, 2, 2], ["cartel_peces", 23, 0, 2, 2],
+             ["estante_frascos", 18, 3, 3, 2], ["tanque_cilindro", 15, 11, 4, 3], ["esqueleto", 15, 16, 4, 2],
              ["peceras_chicas", 1, 9, 1, 4], ["peceras_chicas", 32, 9, 1, 4]]
             + rows("mesa_micro", [4, 22], [10, 15], 8, 2)),
         "zones": [["Alrededor del tanque", 12, 8, 10, 12], ["Frente de las peceras", 2, 6, 30, 3]],

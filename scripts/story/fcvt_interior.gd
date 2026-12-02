@@ -58,6 +58,9 @@ func _ready() -> void:
 	add_child(_walls)
 	_build_room_walls()
 	_build_objects()
+	var frame := Frame.new()
+	frame.room = self
+	add_child(frame)
 	var spawn := Vector2(size.x * T * 0.5, (size.y - 2.6) * T)
 	players = Coop.spawn(objects, spawn, TITLE_SCENE)
 	for p in players:
@@ -176,28 +179,41 @@ func _leave() -> void:
 
 
 # ==================================================================================
-## Pared del fondo (tira repetida de grokbot) y marcos laterales/inferior con la puerta de salida.
+## Pared del fondo: tira de grokbot (96 px de alto) repetida en horizontal. Va debajo de los muebles
+## (se agrega antes que ellos), así lo que está pegado a la pared se dibuja encima.
 class BackWall extends Node2D:
 	var room: Node2D
+	var art: Texture2D   # guardada en el nodo: si se suelta al salir de _draw, Godot la pinta blanca
 
 	func _ready() -> void:
-		z_index = 1
+		art = room.tex(str(room.data["wall"]))
 
 	func _draw() -> void:
 		var w: float = room.size.x * 32.0
-		var h: float = room.size.y * 32.0
 		var wh: float = room.wall_rows * 32.0
-		var art: Texture2D = room.tex(str(room.data["wall"]))
 		if art:
 			var x := 0.0
 			while x < w:
-				draw_texture_rect(art, Rect2(x, 0, art.get_width(), wh), false)
+				var cw := minf(art.get_width(), w - x)
+				draw_texture_rect_region(art, Rect2(x, 0, cw, wh), Rect2(0, 0, cw, art.get_height()))
 				x += art.get_width()
 		else:
 			draw_rect(Rect2(0, 0, w, wh), Color(0.9, 0.9, 0.86))
 			draw_rect(Rect2(0, wh * 0.45, w, 10), Color(0.75, 0.7, 0.24))
 			draw_rect(Rect2(0, wh - 8, w, 8), Color(0.35, 0.35, 0.35))
-		draw_rect(Rect2(0, -40, w, 40), Color(0.12, 0.12, 0.14))
+
+
+## Marcos laterales/inferior y la puerta de salida (encima de todo lo del cuarto).
+class Frame extends Node2D:
+	var room: Node2D
+
+	func _ready() -> void:
+		z_index = 2
+
+	func _draw() -> void:
+		var w: float = room.size.x * 32.0
+		var h: float = room.size.y * 32.0
+		draw_rect(Rect2(-40, -40, w + 80, 40), Color(0.12, 0.12, 0.14))
 		draw_rect(Rect2(-40, -40, 52, h + 80), Color(0.18, 0.18, 0.2))
 		draw_rect(Rect2(w - 12, -40, 52, h + 80), Color(0.18, 0.18, 0.2))
 		draw_rect(Rect2(-40, h - 10, w + 80, 50), Color(0.18, 0.18, 0.2))
