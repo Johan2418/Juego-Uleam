@@ -3,8 +3,8 @@ extends Node2D
 ## Se llega desde la puerta "LA HISTORIA CONTINÚA" del coliseo y se vuelve por la Calle Universidad (arriba).
 ## Es el mapa para moverse entre zonas: cada puerta lleva (más adelante) a su zona/interior específico.
 ## Datos: scripts/story/fcvt_layout.gd (GENERADO desde tools/plano_fcvt.py con tools/build_map_fcvt.py).
-## Arte: assets/sprites/map_fcvt/ (suelos.png = atlas de 4x4 tiles por material; edif_<id>.png y props_*
-## de grokbot). Lo que falte se dibuja con figuras provisionales.
+## Arte: assets/sprites/map_fcvt/ (suelos.png = atlas de 8x8 tiles por material; edif_<id>.png y props_*
+## de grokbot, ya al tamaño del juego: se dibujan a escala 1). Lo que falte se dibuja con figuras provisionales.
 ## Escena: scenes/story/fcvt_map.tscn. Esc vuelve a la portada.
 
 const Layout := preload("res://scripts/story/fcvt_layout.gd")
@@ -23,6 +23,8 @@ const MATS := ["pasto", "adoquin", "asfalto", "vereda", "tierra", "huerto", "par
 ## Fila (en tiles) de la cerca del sur: lo de abajo (estadio, canchas) se ve pero no se pisa.
 const FENCE_Y := 56
 const DOOR_DIST := 56.0
+## Tiles por lado de cada material en suelos.png (BLOCK / 32 en tools/build_map_fcvt.py).
+const BLOCK_TILES := 8
 
 ## Cómo se llegó: "" desde el coliseo; o el id de un interior para aparecer en su puerta (futuro).
 static var entry: String = ""
@@ -116,8 +118,8 @@ func _build_ground() -> void:
 	var atlas: Texture2D = tex("suelos")
 	src.texture = atlas
 	src.texture_region_size = Vector2i(32, 32)
-	var cols := atlas.get_width() / 32 if atlas else 16
-	var rows := atlas.get_height() / 32 if atlas else 12
+	var cols := atlas.get_width() / 32 if atlas else 4 * BLOCK_TILES
+	var rows := atlas.get_height() / 32 if atlas else 3 * BLOCK_TILES
 	for y in rows:
 		for x in cols:
 			src.create_tile(Vector2i(x, y))
@@ -162,7 +164,7 @@ func _build_ground() -> void:
 	for y in size[1]:
 		for x in size[0]:
 			var i: int = MATS.find(grid[y][x])
-			var c := Vector2i((i % 4) * 4 + x % 4, (i / 4) * 4 + y % 4)
+			var c := Vector2i((i % 4) * BLOCK_TILES + x % BLOCK_TILES, (i / 4) * BLOCK_TILES + y % BLOCK_TILES)
 			ground.set_cell(Vector2i(x, y), 0, c)
 
 
@@ -196,42 +198,42 @@ func _build_borders() -> void:
 	var f := Fence.new()
 	f.position = Vector2(0, FENCE_Y * T)
 	f.width = w
+	f.art = tex("props_bordes_0")
 	objects.add_child(f)
 
 
 # --- Edificios -----------------------------------------------------------------------
 
+## Edificio + su colisión. Con arte de grokbot, la parte sólida es lo dibujado (sin pasar de su rect).
+func _add_building(data: Dictionary, art: Texture2D) -> void:
+	var r: Array = data["rect"]
+	var n := Building.new()
+	n.data = data
+	n.art = art
+	n.position = Vector2(r[0] * T, (r[1] + r[3]) * T)
+	objects.add_child(n)
+	var solid: float = r[3] * T - 8.0
+	if art:
+		solid = minf(solid, art.get_height() * 0.82)
+	add_wall(Rect2(r[0] * T + 2, n.position.y - solid - 4, r[2] * T - 4, solid))
+
+
 func _build_buildings() -> void:
 	for b in L["buildings"]:
 		var r: Array = b["rect"]
-		var n := Building.new()
-		n.data = b
-		n.art = tex("edif_" + str(b["id"]))
-		n.position = Vector2(r[0] * T, (r[1] + r[3]) * T)
-		objects.add_child(n)
-		add_wall(Rect2(r[0] * T + 2, r[1] * T + 8, r[2] * T - 4, r[3] * T - 12))
+		_add_building(b, tex("edif_" + str(b["id"])))
 		for d in b["doors"]:
-			var dp := Vector2((d["x"] + 1) * T, (r[1] + r[3]) * T + 10)
+			var dp := Vector2((r[0] + float(d["fx"]) * r[2]) * T, (r[1] + r[3]) * T + 10)
 			doors.append({"pos": dp, "label": str(d["label"]), "to": d["to"], "where": str(b["name"])})
 	var gh: Dictionary = L["greenhouse"]
-	var g := Building.new()
-	g.data = {"id": "greenhouse", "name": gh["name"], "rect": gh["rect"], "facade": 3, "accent": "olive",
-		"doors": [{"x": gh["door_x"], "to": gh["to"], "label": gh["name"]}], "glass": true}
-	g.art = tex("edif_greenhouse")
 	var gr: Array = gh["rect"]
-	g.position = Vector2(gr[0] * T, (gr[1] + gr[3]) * T)
-	objects.add_child(g)
-	add_wall(Rect2(gr[0] * T + 2, gr[1] * T + 8, gr[2] * T - 4, gr[3] * T - 12))
-	doors.append({"pos": Vector2((gh["door_x"] + 0.5) * T, (gr[1] + gr[3]) * T + 10), "label": str(gh["name"]),
-		"to": gh["to"], "where": "Agropecuaria"})
+	_add_building({"id": "greenhouse", "name": gh["name"], "rect": gr, "facade": 3, "accent": "olive",
+		"doors": [{"fx": gh["door_fx"], "to": gh["to"], "label": gh["name"]}], "glass": true}, tex("edif_greenhouse"))
+	doors.append({"pos": Vector2((gr[0] + float(gh["door_fx"]) * gr[2]) * T, (gr[1] + gr[3]) * T + 10),
+		"label": str(gh["name"]), "to": gh["to"], "where": "Agropecuaria"})
 	for k in L["kiosks"]:
-		var kr: Array = k["rect"]
-		var kn := Building.new()
-		kn.data = {"id": "kiosk", "name": k["name"], "rect": kr, "facade": 2, "accent": "awning", "doors": []}
-		kn.art = tex("edif_kiosk")
-		kn.position = Vector2(kr[0] * T, (kr[1] + kr[3]) * T)
-		objects.add_child(kn)
-		add_wall(Rect2(kr[0] * T + 2, kr[1] * T + 8, kr[2] * T - 4, kr[3] * T - 12))
+		_add_building({"id": "kiosk", "name": k["name"], "rect": k["rect"], "facade": 2, "accent": "awning", "doors": []},
+			tex("edif_kiosk"))
 
 
 # --- Objetos: árboles, bancas, astas, autos, jardineras --------------------------------
@@ -243,14 +245,15 @@ func _in_any(x: float, y: float, rects: Array, pad: float) -> bool:
 	return false
 
 
-func _tree(at_tiles: Vector2, big: float, kind: int = 0) -> void:
+## kind: hoja props_arboles (0-1 árboles grandes, 2 mediano, 4 arbusto, 6 palmera). size escala el dibujo.
+func _tree(at_tiles: Vector2, size: float, kind: int = 0) -> void:
 	var n := MapTree.new()
 	n.position = at_tiles * T
-	n.size = big
+	n.size = size
 	n.kind = kind
-	n.art = tex("props_arboles_%d" % (0 if big > 1.3 else (2 if kind == 0 else 5)))
+	n.art = tex("props_arboles_%d" % kind)
 	objects.add_child(n)
-	add_post(n.position + Vector2(0, -4), 9.0 * big)
+	add_post(n.position + Vector2(0, -4), (5.0 if kind == 4 else 9.0) * size)
 
 
 func _build_props() -> void:
@@ -276,9 +279,10 @@ func _build_props() -> void:
 				break
 		if ok:
 			placed.append(Vector2(x, y))
-			_tree(Vector2(x, y), rnd.randf_range(0.85, 1.25), rnd.randi() % 2)
+			_tree(Vector2(x, y), rnd.randf_range(1.05, 1.35), [1, 2, 2, 2, 4][rnd.randi() % 5])
 	for t in L["big_trees"]:
-		_tree(Vector2(t[0], t[1]), 1.6)
+		_tree(Vector2(t[0], t[1]), 1.0, 0)
+	_build_deco(rnd)
 	for b in L["benches"]:
 		var n := Prop.new()
 		n.kind = "bench"
@@ -296,6 +300,7 @@ func _build_props() -> void:
 	for r in L["planters"]:
 		var n := Prop.new()
 		n.kind = "planter"
+		n.art = tex("props_arboles_7")
 		n.span = Vector2(r[2] * T, r[3] * T)
 		n.position = Vector2(r[0] * T, (r[1] + r[3]) * T)
 		objects.add_child(n)
@@ -312,10 +317,40 @@ func _build_props() -> void:
 					n.kind = "car"
 					var ci := rnd.randi() % car_cols.size()
 					n.tint = car_cols[ci]
-					n.art = tex("props_autos_%d" % ci)
+					var sheet_i := ci if rnd.randf() > 0.12 else (6 if rnd.randf() < 0.6 else 7)   # a veces la van o una moto
+					n.art = tex("props_autos_%d" % sheet_i)
 					n.position = Vector2((xx + 1) * T, (yy + 2) * T - 6)
 					objects.add_child(n)
 					add_wall(Rect2(n.position.x - 22, n.position.y - 44, 44, 44))
+
+
+## Detalles: faroles en las veredas de la calle, basureros junto a las bancas, cajas junto al huerto,
+## peceras afuera de Ciencias del Mar, bebedero y tablero en la plaza FACCI, palmeras en la plaza Agro.
+func _build_deco(rnd: RandomNumberGenerator) -> void:
+	var put := func(kind: String, art: String, at: Vector2, solid: Vector2) -> void:
+		var n := Prop.new()
+		n.kind = kind
+		n.art = tex(art)
+		n.position = at
+		objects.add_child(n)
+		if solid != Vector2.ZERO:
+			add_wall(Rect2(at.x - solid.x * 0.5, at.y - solid.y, solid.x, solid.y))
+	var y := 5
+	while y < FENCE_Y - 2:
+		put.call("lamp", "props_plaza_3", Vector2(33.5 * T, y * T), Vector2(10, 8))
+		put.call("lamp", "props_plaza_3", Vector2(38.5 * T, (y + 4) * T), Vector2(10, 8))
+		y += 9
+	for b in L["benches"]:
+		if rnd.randf() < 0.6:
+			put.call("bin", "props_plaza_4", Vector2((b[0] + 2.8) * T, (b[1] + 0.4) * T), Vector2(18, 8))
+	put.call("crates", "props_bordes_6", Vector2(9.5 * T, 37.6 * T), Vector2(60, 16))
+	put.call("tanks", "props_bordes_7", Vector2(28.5 * T, 11.6 * T), Vector2(64, 14))
+	put.call("tanks", "props_bordes_7", Vector2(3.5 * T, 11.6 * T), Vector2(64, 14))
+	put.call("water", "props_plaza_5", Vector2(57 * T, 47 * T), Vector2(20, 8))
+	put.call("board", "props_plaza_6", Vector2(68 * T, 47 * T), Vector2(50, 8))
+	put.call("board", "props_plaza_6", Vector2(9 * T, 51 * T), Vector2(50, 8))
+	for x in [12.5, 30.5]:
+		_tree(Vector2(x, 36.6), 1.0, 6)
 
 
 # --- Bucle: puertas, salida, zonas ------------------------------------------------------
@@ -501,14 +536,13 @@ class MapTree extends Node2D:
 	var art: Texture2D
 
 	func _draw() -> void:
-		var r := 34.0 * size
+		var r := (art.get_width() * 0.3 if art else 34.0) * size
 		draw_set_transform(Vector2(0, 2), 0, Vector2(1.0, 0.45))
 		draw_circle(Vector2.ZERO, r * 0.8, Color(0, 0, 0, 0.25))
 		draw_set_transform(Vector2.ZERO)
 		if art:
-			var s := (r * 2.4) / art.get_width()
-			var sz := Vector2(art.get_width(), art.get_height()) * s
-			draw_texture_rect(art, Rect2(-sz.x * 0.5, -sz.y, sz.x, sz.y), false)
+			var sz := Vector2(art.get_width(), art.get_height()) * size
+			draw_texture_rect(art, Rect2(-sz.x * 0.5, -sz.y + 2, sz.x, sz.y), false)
 			return
 		draw_rect(Rect2(-5 * size, -26 * size, 10 * size, 26 * size), Color(0.38, 0.27, 0.18))
 		var c := Vector2(0, -26 * size - r * 0.8)
@@ -528,11 +562,15 @@ class Prop extends Node2D:
 	var span := Vector2.ZERO
 
 	func _draw() -> void:
-		if art and kind != "planter":
-			var target := {"bench": 70.0, "flag": 40.0, "car": 48.0}.get(kind, 48.0) as float
-			var s := target / art.get_width()
-			var sz := Vector2(art.get_width(), art.get_height()) * s
-			draw_texture_rect(art, Rect2(-sz.x * 0.5, -sz.y, sz.x, sz.y), false)
+		if art and kind == "planter":
+			var n := maxi(1, roundi(span.x / art.get_width()))
+			var wpart := span.x / n
+			var hpart := art.get_height() * wpart / art.get_width()
+			for i in n:
+				draw_texture_rect(art, Rect2(i * wpart, -hpart, wpart, hpart), false)
+			return
+		if art:
+			draw_texture(art, Vector2(-art.get_width() * 0.5, -art.get_height()))
 			return
 		match kind:
 			"bench":
@@ -565,8 +603,15 @@ class Prop extends Node2D:
 ## Cerca de malla del sur (detrás se ven el estadio y las canchas).
 class Fence extends Node2D:
 	var width := 0.0
+	var art: Texture2D
 
 	func _draw() -> void:
+		if art:
+			var x0 := 0.0
+			while x0 < width:
+				draw_texture(art, Vector2(x0, -art.get_height()))
+				x0 += art.get_width() - 2
+			return
 		draw_rect(Rect2(0, -30, width, 30), Color(0.5, 0.55, 0.55, 0.35))
 		var x := 0.0
 		while x <= width:

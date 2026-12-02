@@ -32,25 +32,25 @@ LAYOUT = {
     "crosswalks": [[33, 19, 6, 2], [33, 47, 6, 2]],
     "buildings": [
         {"id": "cdm", "name": "Ciencias del Mar (B-10)", "rect": [5, 3, 22, 9], "facade": 3,
-         "accent": "lime", "doors": [{"x": 15, "to": "lab_bio", "label": "Lab. de Biología"}]},
+         "accent": "lime", "doors": [{"fx": 0.47, "to": "lab_bio", "label": "Lab. de Biología"}]},
         {"id": "agro", "name": "Agropecuaria (B-15)", "rect": [11, 21, 20, 10], "facade": 4,
-         "accent": "olive", "vcols": True, "doors": [{"x": 20, "to": "aula_agro", "label": "Aulas (cerrado)"}]},
+         "accent": "olive", "vcols": True, "doors": [{"fx": 0.48, "to": "aula_agro", "label": "Aulas (cerrado)"}]},
         {"id": "cesecca", "name": "Lab. CESECCA", "rect": [5, 42, 13, 7], "facade": 3,
-         "accent": "olive", "doors": [{"x": 11, "to": "lab_alimentos", "label": "Lab. de alimentos"}]},
+         "accent": "olive", "doors": [{"fx": 0.52, "to": "lab_alimentos", "label": "Lab. de alimentos"}]},
         {"id": "facci", "name": "FACCI (B-16)", "rect": [43, 36, 30, 9], "facade": 3,
-         "accent": "olive", "doors": [{"x": 50, "to": "lab_comp", "label": "Lab. de cómputo"},
-                                      {"x": 65, "to": "auditorio", "label": "Auditorio"}]},
+         "accent": "olive", "doors": [{"fx": 0.26, "to": "lab_comp", "label": "Lab. de cómputo"},
+                                      {"fx": 0.69, "to": "auditorio", "label": "Auditorio"}]},
         {"id": "biblio", "name": "Biblioteca FACCI", "rect": [75, 38, 11, 7], "facade": 3,
-         "accent": "olive", "doors": [{"x": 80, "to": None, "label": "(decorado)"}]},
+         "accent": "olive", "doors": [{"fx": 0.29, "to": None, "label": "(decorado)"}]},
     ],
-    "greenhouse": {"name": "Invernadero", "rect": [2, 21, 7, 7], "door_x": 5, "to": "invernadero"},
+    "greenhouse": {"name": "Invernadero", "rect": [2, 21, 7, 7], "door_fx": 0.49, "to": "invernadero"},
     "plazas": [
         {"name": "Plaza de las astas", "rect": [5, 12, 22, 7]},
         {"name": "Plaza Agro", "rect": [11, 33, 21, 4]},
         {"name": "Plaza FACCI", "rect": [39, 45, 49, 8]},
         {"name": "Vereda", "rect": [2, 49, 31, 2]},
     ],
-    "planters": [[12, 31, 7, 2], [23, 31, 7, 2]],
+    "planters": [],  # Agropecuaria ya trae sus jardineras en el arte de grokbot
     "huerto": [2, 29, 7, 8],
     "forest": {"name": "El Bosque", "rect": [39, 2, 28, 32]},
     "clearing": [47, 13, 12, 9],
@@ -208,7 +208,8 @@ def render(path_png):
     gx, gy, gw, ghh = gh["rect"]
     for i in range(1, gw):
         d.line([(gx + i) * S, gy * S, (gx + i) * S, (gy + ghh) * S], fill=(120, 170, 170))
-    d.rectangle([gh["door_x"] * S, (gy + ghh) * S - 8, (gh["door_x"] + 1) * S, (gy + ghh) * S], fill=C["door"])
+    gdx = gx + gh["door_fx"] * gw - 0.5
+    d.rectangle([gdx * S, (gy + ghh) * S - 8, (gdx + 1) * S, (gy + ghh) * S], fill=C["door"])
     # jardineras
     for r in LAYOUT["planters"]:
         d.rectangle(R(r), fill=(150, 150, 140))
@@ -244,7 +245,7 @@ def render(path_png):
                 d.line([bx, (y + h) * S, bx + S, (fy + 2) * S], fill=acc, width=4)
                 d.line([bx + 2 * S, (y + h) * S, bx + S, (fy + 2) * S], fill=acc, width=4)
         for door in b["doors"]:
-            dx = door["x"]
+            dx = x + door["fx"] * w - 1   # centro de la puerta (fracción del ancho, medida en el arte de grokbot)
             d.rectangle([dx * S - 2, (y + h - 1) * S, (dx + 2) * S + 2, (y + h) * S - 1], fill=C["door"], outline="black")
             if door.get("to"):
                 label(d, ((dx + 1) * S, (y + h) * S + 9), "▼ " + door["label"], font(10), fill=(255, 240, 120))

@@ -71,7 +71,7 @@ const LAYOUT := {
 			"accent": "lime",
 			"doors": [
 				{
-					"x": 15,
+					"fx": 0.47,
 					"to": "lab_bio",
 					"label": "Lab. de Biología"
 				}
@@ -91,7 +91,7 @@ const LAYOUT := {
 			"vcols": true,
 			"doors": [
 				{
-					"x": 20,
+					"fx": 0.48,
 					"to": "aula_agro",
 					"label": "Aulas (cerrado)"
 				}
@@ -110,7 +110,7 @@ const LAYOUT := {
 			"accent": "olive",
 			"doors": [
 				{
-					"x": 11,
+					"fx": 0.52,
 					"to": "lab_alimentos",
 					"label": "Lab. de alimentos"
 				}
@@ -129,12 +129,12 @@ const LAYOUT := {
 			"accent": "olive",
 			"doors": [
 				{
-					"x": 50,
+					"fx": 0.26,
 					"to": "lab_comp",
 					"label": "Lab. de cómputo"
 				},
 				{
-					"x": 65,
+					"fx": 0.69,
 					"to": "auditorio",
 					"label": "Auditorio"
 				}
@@ -153,7 +153,7 @@ const LAYOUT := {
 			"accent": "olive",
 			"doors": [
 				{
-					"x": 80,
+					"fx": 0.29,
 					"to": null,
 					"label": "(decorado)"
 				}
@@ -168,7 +168,7 @@ const LAYOUT := {
 			7,
 			7
 		],
-		"door_x": 5,
+		"door_fx": 0.49,
 		"to": "invernadero"
 	},
 	"plazas": [
@@ -209,20 +209,7 @@ const LAYOUT := {
 			]
 		}
 	],
-	"planters": [
-		[
-			12,
-			31,
-			7,
-			2
-		],
-		[
-			23,
-			31,
-			7,
-			2
-		]
-	],
+	"planters": [],
 	"huerto": [
 		2,
 		29,
