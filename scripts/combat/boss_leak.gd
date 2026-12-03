@@ -1192,6 +1192,8 @@ func _shatter() -> void:
 	state = "transition"
 	tank_open = false
 	frozen_left = 0.0
+	Fx.FxAnim.play(get_parent(), "frost", _core(), 260.0, 0.35, false, 10, Vector2i(6, 7))
+	Fx.FxAnim.play(get_parent(), "splash", global_position, 200.0, 0.6, false, 9)
 	Epic.shards(get_parent(), _core(), Fx.ICE, 30, 480.0, 8.0)
 	Epic.shards(get_parent(), _core(), Fx.M_LIGHT, 24, 420.0, 6.0)
 	Epic.flash(get_parent(), Color(0.85, 0.95, 1.0), 0.35, 0.35)
@@ -1263,6 +1265,8 @@ func take_hit(amount: int, from: Vector2) -> void:
 		_start_final()
 		return
 	hp = maxi(0, hp - dmg)
+	body.hurt_wobble()
+	Fx.FxAnim.play(get_parent(), "splash", _core() + toward * 34.0, 70.0 + 14.0 * dmg, 0.45, false, 9)
 	hp_changed.emit(hp, MAX_HP)
 	GameFeel.flash(body, 0.1 + 0.02 * dmg, Color(1.0, 1.0, 1.0))
 	GameFeel.hit_stop(get_tree(), 0.03 + 0.02 * mini(dmg, 3))

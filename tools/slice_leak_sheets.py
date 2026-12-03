@@ -53,6 +53,94 @@ ITEM_SHEETS = {
 
 PORTRAITS = ["neutral", "angry", "hurt"]
 
+## Ronda 2 (GROKBOT_BOSS_LEAK_FX.md): cuadros extra para animar fluido. Reemplazan idle_0 / walk_0-1.
+MOVE_SHEETS = {f: ["idle_0", "idle_1", "idle_2", "idle_3", "walk_0", "walk_1", "walk_2", "walk_3"]
+               for f in ("base", "heroe", "agente", "campeon", "aguijon", "vengador", "bio")}
+MOVE_SHEETS["legend"] = ["idle_0", "idle_1", "idle_2", "idle_3", "fly_0", "fly_1", "fly_2", "fly_3"]
+
+## Efectos animados: hoja -> (nombre corto, fondo magenta, grupos de cuadros [(cuadros, ancla)]).
+## Cada grupo se escala para que su cuadro más grande mida FX_SIZE px (en el juego: U.fx(..., size) con FX_BASE = FX_SIZE).
+## Ancla "center" = centro del lienzo; "ground" = abajo al centro.
+FX_SIZE = 256
+ALL = [(range(8), "center")]
+FX_SHEETS = {
+    "boss_leak_fx_warn8": ("warn", True, ALL),
+    "boss_leak_fx_boom8": ("boom", False, ALL),
+    "boss_leak_fx_slam8": ("slam", False, ALL),
+    "boss_leak_fx_bolt8": ("bolt", True, [(range(8), "ground")]),
+    "boss_leak_fx_spikes8": ("spikes", False, [(range(8), "ground")]),
+    "boss_leak_fx_slash8": ("slash", True, ALL),
+    "boss_leak_fx_beam8": ("beam", True, [(range(4), "center"), (range(4, 8), "center")]),
+    "boss_leak_fx_forge8": ("forge", False, [(range(8), "ground")]),
+    "boss_leak_fx_frost8": ("frost", True, ALL),
+    "boss_leak_fx_web8": ("web", True, ALL),
+    "boss_leak_fx_void8": ("void", True, [(range(4), "center"), (range(4, 8), "center")]),
+    "boss_leak_fx_splash8": ("splash", False, ALL),
+    "boss_leak_fx_clash8": ("clash", True, [(range(4), "center"), (range(4, 8), "ground")]),
+}
+
+
+def slice_moves() -> None:
+    for form, names in MOVE_SHEETS.items():
+        path = SRC / f"boss_leak_{form}_move8.png"
+        if not path.exists():
+            continue
+        rgb = np.asarray(Image.open(path).convert("RGB"))
+        fg = ~S.bg_mask(rgb)
+        masks = S.cells(fg, 4, 2, 600)
+        ref = S.main_box(masks[0])
+        k = (LEGEND_H if form == "legend" else STAND_H) / float(ref[3] - ref[1])
+        for i, pose in enumerate(names):
+            m = masks[i]
+            if not m.any():
+                print("  vacía", form, "move", i)
+                continue
+            box = S.main_box(m)
+            fx = S.feet_x(m, box)
+            img = S.clean_halo(S.shrink(rgb, m, box, k))
+            h, w = img.shape[:2]
+            ax = (fx - box[0]) * k
+            half = int(np.ceil(max(ax, w - ax))) + 1
+            canvas = np.zeros((h, half * 2, 4), dtype=np.uint8)
+            ox = int(round(half - ax))
+            canvas[:, ox:ox + w] = img
+            Image.fromarray(canvas, "RGBA").save(OUT / f"boss_leak_{form}_{pose}.png")
+        print(f"{form} move8: factor {k:.3f}")
+
+
+def slice_fx() -> None:
+    for sheet, (short, magenta, groups) in FX_SHEETS.items():
+        path = SRC / f"{sheet}.png"
+        if not path.exists():
+            continue
+        rgb = np.asarray(Image.open(path).convert("RGB"))
+        fg = ~S.bg_mask(rgb)
+        masks = S.cells(fg, 4, 2, 12)
+        boxes = [S.main_box(m) if m.any() else None for m in masks]
+        for frames, anchor in groups:
+            frames = list(frames)
+            sizes = [max(boxes[i][2] - boxes[i][0], boxes[i][3] - boxes[i][1]) for i in frames if boxes[i]]
+            if not sizes:
+                continue
+            k = FX_SIZE / max(sizes)
+            for i in frames:
+                box = boxes[i]
+                if box is None:
+                    print("  vacío", sheet, i)
+                    continue
+                img = S.shrink(rgb, masks[i], box, k, magenta)
+                h, w = img.shape[:2]
+                if anchor == "ground":
+                    ax = (S.feet_x(masks[i], box) - box[0]) * k
+                    hx = int(np.ceil(max(ax, w - ax))) + 1
+                    canvas = np.zeros((h, hx * 2, 4), dtype=np.uint8)
+                    ox = int(round(hx - ax))
+                    canvas[:, ox:ox + w] = img
+                else:
+                    canvas = img
+                Image.fromarray(canvas, "RGBA").save(OUT / f"boss_leak_fx{short}_{i}.png")
+        print(f"{sheet}: listo")
+
 
 def slice_poses() -> None:
     for form, names in POSE_SHEETS.items():
@@ -142,3 +230,5 @@ if __name__ == "__main__":
     slice_items()
     slice_portraits()
     copy_arenas()
+    slice_moves()
+    slice_fx()

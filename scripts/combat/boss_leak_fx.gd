@@ -7,6 +7,8 @@ extends RefCounted
 ## Sin class_name: cargar con preload("res://scripts/combat/boss_leak_fx.gd").
 
 const GameFeel := preload("res://scripts/combat/game_feel.gd")
+## Lado mayor (px) del cuadro más grande de cada efecto recortado (tools/slice_leak_sheets.py, FX_SIZE).
+const FX_BASE := 256.0
 const BossFx := preload("res://scripts/combat/boss_fx.gd")
 const Spr := preload("res://scripts/combat/boss_sprites.gd")
 const Epic := preload("res://scripts/combat/epic_fx.gd")
@@ -97,6 +99,33 @@ class U extends RefCounted:
 		ci.draw_texture(tex, -sz * 0.5, col)
 		ci.draw_set_transform(Vector2.ZERO)
 		return true
+
+	## Efecto animado de grokbot "boss_leak_fx<name>_<0-7>" (recortado con el cuadro más grande = FX_BASE px).
+	## frame 0..7; size = px que debe medir ese cuadro más grande; ground = el ancla es abajo al centro.
+	static func fx(ci: CanvasItem, name: String, frame: int, at: Vector2, size: float, rot: float = 0.0, col: Color = Color.WHITE, flip: bool = false, ground: bool = false, sy: float = 1.0) -> bool:
+		var tex: Texture2D = Spr.tex("boss_leak_fx%s_%d" % [name, clampi(frame, 0, 7)])
+		if tex == null:
+			return false
+		var k := size / FX_BASE
+		var sz := tex.get_size()
+		ci.draw_set_transform(at, rot, Vector2(-k if flip else k, k * sy))
+		ci.draw_texture(tex, Vector2(-sz.x * 0.5, -sz.y if ground else -sz.y * 0.5), col)
+		ci.draw_set_transform(Vector2.ZERO)
+		return true
+
+	static func has_fx(name: String) -> bool:
+		return Spr.tex("boss_leak_fx%s_0" % name) != null
+
+	## Cuadro estirado de un tramo de rayo (fx beam 4..7) entre 0 y `e`, de grosor `w`.
+	static func fx_beam(ci: CanvasItem, frame: int, e: Vector2, w: float, col: Color = Color.WHITE) -> bool:
+		var tex: Texture2D = Spr.tex("boss_leak_fxbeam_%d" % clampi(frame, 4, 7))
+		if tex == null:
+			return false
+		var sz := tex.get_size()
+		ci.draw_set_transform(Vector2.ZERO, e.angle(), Vector2.ONE)
+		ci.draw_texture_rect(tex, Rect2(0, -w * 0.5, e.length(), w), false, col)
+		ci.draw_set_transform(Vector2.ZERO)
+		return sz.x > 0
 
 	static func add_hurtbox(n: Node2D, size: Vector2, at: Vector2) -> Area2D:
 		var hurt := Area2D.new()
@@ -408,8 +437,31 @@ class Zone extends LHazard:
 			queue_free()
 		queue_redraw()
 
+	## Efecto de grokbot para cada estilo de zona: [hoja, tamaño, duración, ancla abajo, cuadros].
+	func _fx_for() -> Array:
+		match style:
+			"boom", "bomb":
+				return ["boom", r * 2.6, 0.6, false, Vector2i(0, 7)]
+			"slam", "shriek":
+				return ["slam", r * 2.4, 0.6, false, Vector2i(0, 7)]
+			"bolt":
+				return ["bolt", maxf(300.0, r * 4.0), 0.5, true, Vector2i(0, 7)]
+			"tentacle", "spike":
+				return ["spikes", r * 2.0, active + 0.45, true, Vector2i(0, 7)]
+			"forge":
+				return ["forge", r * 2.4, active + 0.45, true, Vector2i(0, 7)]
+			"snap":
+				return ["void", r * 2.2, 0.6, false, Vector2i(0, 3)]
+		return []
+
 	func _impact() -> void:
 		var par := get_parent()
+		var fxa := _fx_for()
+		if not fxa.is_empty() and shape == "circle" and U.has_fx(fxa[0]):
+			FxAnim.play(par, fxa[0], global_position, fxa[1], fxa[2], fxa[3], 6 if style == "bolt" else 2, fxa[4])
+			if style in ["boom", "bomb", "slam", "shriek"]:
+				Epic.cam_punch(get_tree(), 0.035, 0.16)
+			return
 		match style:
 			"boom", "bomb":
 				Epic.burst(par, global_position, Color(1, 0.7, 0.3), 22, 380.0)
@@ -438,6 +490,20 @@ class Zone extends LHazard:
 		var on := t >= warn and t < warn + active + 0.3
 		var fade := 1.0 if t < warn + active else clampf(1.0 - (t - warn - active) / 0.45, 0.0, 1.0)
 		# aviso
+		if t < warn and U.has_fx("warn") and style != "bomb":
+			var wf := int(k * 6.0) if k < 1.0 else 6
+			if k > 0.85:
+				wf = 6 + int(t * 12.0) % 2
+			match shape:
+				"line":
+					var steps := maxi(1, int(to.length() / maxf(24.0, width)))
+					for i in steps + 1:
+						U.fx(self, "warn", wf, to * (float(i) / steps), width * 1.6, 0.0, Color(col, 0.85))
+				"ring":
+					U.fx(self, "warn", wf, Vector2.ZERO, r * 2.0, 0.0, Color(col, 0.9))
+				_:
+					U.fx(self, "warn", wf, Vector2.ZERO, r * 2.0 * (0.4 + 0.6 * k), 0.0, Color(col, 0.9))
+			return
 		if t < warn:
 			match shape:
 				"line":
@@ -461,6 +527,17 @@ class Zone extends LHazard:
 				draw_circle(Vector2(9, y - 21), 3 + randf() * 2.0, Color(1, 0.8, 0.3))
 			return
 		if not on:
+			return
+		# efecto de grokbot: los de un punto los dibuja FxAnim (_impact); aquí los de línea y el giro
+		var ka := clampf((t - warn) / (active + 0.3), 0.0, 0.999)
+		if style == "spin" and U.fx(self, "slash", int(ka * 8.0), Vector2(0, -20), r * 2.2, t * 14.0, Color(1, 1, 1, fade), false, false, 0.5):
+			U.fx(self, "slash", int(ka * 8.0), Vector2(0, -20), r * 1.8, t * 14.0 + PI, Color(1, 1, 1, fade * 0.8), false, false, 0.5)
+			return
+		if style in ["claw", "silk"] and U.fx(self, "slash", int(ka * 8.0), to * 0.5, to.length() * 1.15, to.angle(), Color(1, 1, 1, fade)):
+			return
+		if style == "spark" and U.fx_beam(self, 4 + int(t * 20.0) % 4, to, width * 1.3, Color(1, 1, 1, fade)):
+			return
+		if shape == "circle" and not _fx_for().is_empty() and U.has_fx(_fx_for()[0]):
 			return
 		match style:
 			"bolt":
@@ -554,6 +631,22 @@ class Beam extends LHazard:
 	func _draw() -> void:
 		var e := _end()
 		var n := e.orthogonal().normalized()
+		if U.has_fx("beam"):
+			if t < charge:
+				var kc := t / charge
+				# línea de mira fina (aviso) + orbe que se carga en la boca
+				if U.has_fx("warn"):
+					var steps := int(length / 60.0)
+					for i in range(1, steps):
+						if i % 2 == 0:
+							U.fx(self, "warn", 6, e * (float(i) / steps), 26.0 + 20.0 * kc, 0.0, Color(1, 1, 1, 0.35 + 0.5 * kc))
+				U.fx(self, "beam", int(kc * 3.99), Vector2.ZERO, 40.0 + 60.0 * kc)
+				return
+			var fade2 := clampf(1.0 - (t - charge - dur) / 0.3, 0.0, 1.0)
+			var w2 := width * (0.45 if style == "sniper" else 1.3) * (0.7 + 0.3 * fade2)
+			U.fx_beam(self, 4 + int(t * 20.0) % 4, e, w2, Color(1, 1, 1, fade2))
+			U.fx(self, "beam", 3, Vector2.ZERO, width * 1.6 * fade2, 0.0, Color(1, 1, 1, fade2))
+			return
 		if t < charge:
 			var k := t / charge
 			var w := 2.0 if style == "sniper" else 3.0 + 6.0 * k
@@ -630,6 +723,21 @@ class SlowField extends LHazard:
 
 	func _draw() -> void:
 		var a := clampf(minf(t / 0.25, (life - t) / 0.4), 0.0, 1.0)
+		var fr := 0
+		match style:
+			"web", "trap":
+				if style == "web" and U.has_fx("web"):
+					fr = int(t / 0.08) if t < 0.32 else (4 + int(t * 6.0) % 2)
+					if life - t < 0.3:
+						fr = 6 if life - t > 0.15 else 7
+					U.fx(self, "web", fr, Vector2.ZERO, r * 2.2, 0.0, Color(1, 1, 1, a))
+					return
+			"smoke":
+				if U.fx(self, "void", int(t * 8.0) % 4, Vector2(0, -20), r * 2.4, 0.0, Color(1, 1, 1, a * 0.9)):
+					return
+			"singular":
+				if U.fx(self, "void", 4 + int(t * 10.0) % 4, Vector2(0, -10), r * 1.6, 0.0, Color(1, 1, 1, a)):
+					return
 		match style:
 			"web":
 				for i in 8:
@@ -848,6 +956,8 @@ class FrostCloud extends Node2D:
 
 	func _ready() -> void:
 		z_index = 9
+		if U.has_fx("frost"):
+			return
 		Epic.ring(get_parent(), global_position, ICE, r * 1.3, 0.45, 10.0)
 		Epic.burst(get_parent(), global_position, Color(0.85, 0.95, 1.0), 30, 300.0, 0.3, 0.8)
 
@@ -863,6 +973,8 @@ class FrostCloud extends Node2D:
 		queue_redraw()
 
 	func _draw() -> void:
+		if U.fx(self, "frost", mini(6, int(t / life * 7.0)), Vector2(0, -24), r * 2.2, 0.0, Color(1, 1, 1, clampf((life - t) / 0.4, 0.0, 1.0))):
+			return
 		var a := clampf(minf(t / 0.15, (life - t) / 0.5), 0.0, 1.0)
 		for i in 10:
 			var an := TAU * i / 10.0 + t * 0.6
@@ -896,8 +1008,10 @@ class Droplet extends Node2D:
 			return
 		_dead = true
 		remove_from_group("leak_drop")
+		FxAnim.play(get_parent(), "splash", global_position, 50.0, 0.4)
 		if by_player:
-			Epic.burst(get_parent(), global_position, M_SHINE, 8, 160.0)
+			if not U.has_fx("splash"):
+				Epic.burst(get_parent(), global_position, M_SHINE, 8, 160.0)
 			Epic.word(get_parent(), global_position + Vector2(0, -20), "LIBERADA", Color(0.7, 1.0, 0.8), 14, 0.6)
 		queue_free()
 
@@ -935,6 +1049,47 @@ class Droplet extends Node2D:
 
 
 # ====================================================================================
+# EFECTO ANIMADO SUELTO: reproduce una hoja de 8 cuadros una vez y se borra
+# ====================================================================================
+
+class FxAnim extends Node2D:
+	var fx_name := "splash"
+	var size := 120.0
+	var dur := 0.5
+	var from := 0
+	var to := 7
+	var ground := false
+	var rot := 0.0
+	var col := Color.WHITE
+	var t := 0.0
+
+	static func play(parent: Node, name: String, at: Vector2, size_px: float, d: float = 0.5, ground_anchor: bool = false, z: int = 8, frames: Vector2i = Vector2i(0, 7)) -> Node2D:
+		if not U.has_fx(name) or parent == null:
+			return null
+		var f := FxAnim.new()
+		f.fx_name = name
+		f.size = size_px
+		f.dur = d
+		f.ground = ground_anchor
+		f.from = frames.x
+		f.to = frames.y
+		f.z_index = z
+		parent.add_child(f)
+		f.global_position = at
+		return f
+
+	func _process(delta: float) -> void:
+		t += delta
+		if t >= dur:
+			queue_free()
+		queue_redraw()
+
+	func _draw() -> void:
+		var fr := from + int(clampf(t / dur, 0.0, 0.999) * float(to - from + 1))
+		U.fx(self, fx_name, fr, Vector2.ZERO, size, rot, col, false, ground)
+
+
+# ====================================================================================
 # CUERPO DEL BOSS (provisional por código): figura humanoide de metal líquido
 # ====================================================================================
 
@@ -959,10 +1114,56 @@ class Body extends Node2D:
 	var face := 1.0          ## 1 mira a la derecha, -1 a la izquierda (voltea las poses de ataque)
 	var _prev_melt := 0.0
 	var _rising := false
+	# animación fluida del sprite
+	var _cur := ""                 ## pose actual
+	var _old_tex: Texture2D        ## pose anterior (se funde con la nueva)
+	var _blend := 1.0              ## 0 recién cambió, 1 terminó de fundirse
+	var _pop := 0.0                ## estirar/aplastar al cambiar de pose
+	var _pose_t := 0.0             ## tiempo en la pose actual
+	var _hit := 0.0                ## sacudida al recibir daño
+	var _last_gp := Vector2.ZERO
+	var _vel := Vector2.ZERO       ## velocidad suavizada (inercia del metal)
+	var _ghosts: Array = []        ## estela: [pos global, textura, flip, vida]
+	var _drips: Array = []         ## gotas que caen del cuerpo: [pos local, vel y, vida]
+	var _drip_cd := 0.6
 
 	func _process(delta: float) -> void:
 		t += delta
+		_pose_t += delta
+		_blend = minf(1.0, _blend + delta / 0.12)
+		_pop = move_toward(_pop, 0.0, delta * 5.0)
+		_hit = move_toward(_hit, 0.0, delta * 3.0)
+		var gp := global_position
+		if delta > 0.0 and _last_gp != Vector2.ZERO:
+			_vel = _vel.lerp((gp - _last_gp) / delta, minf(1.0, delta * 10.0))
+		_last_gp = gp
+		# estela cuando se lanza rápido (embestidas, deslizarse)
+		for g in _ghosts:
+			g[3] -= delta
+		_ghosts = _ghosts.filter(func(g: Array) -> bool: return g[3] > 0.0)
+		if _vel.length() > 320.0 and melt < 0.5 and invisible < 0.5 and fmod(t, 0.04) < delta:
+			var tex := Spr.tex("boss_leak_" + _cur) if _cur != "" else null
+			if tex:
+				_ghosts.append([gp, tex, _flip(), 0.25])
+		# gotas que se le caen
+		_drip_cd -= delta
+		if _drip_cd <= 0.0 and melt < 0.5 and frozen <= 0.0 and invisible < 0.5:
+			_drip_cd = randf_range(0.35, 0.9) / (1.0 + walk * 0.5 + (1.5 if mood == 2 else 0.0))
+			_drips.append([Vector2(randf_range(-24, 24), randf_range(-120, -50)) * scale_k, 0.0, 1.0])
+		for d in _drips:
+			d[1] += 520.0 * delta
+			d[0].y = minf(d[0].y + d[1] * delta, 2.0)
+			if d[0].y >= 2.0:
+				d[2] -= delta * 3.0
+		_drips = _drips.filter(func(d: Array) -> bool: return d[2] > 0.0)
 		queue_redraw()
+
+	## Llamar cuando recibe daño: sacude y ondula el metal.
+	func hurt_wobble() -> void:
+		_hit = 1.0
+
+	func _flip() -> bool:
+		return face < 0.0 and (mood == 1 or pose.begins_with("punch") or pose == "fly_0") and not _cur.begins_with("base_melt")
 
 	func hand_r() -> Vector2:
 		return Vector2(26, -118) + Vector2(0, 46).rotated(-arm_r) * scale_k
@@ -1035,30 +1236,107 @@ class Body extends Node2D:
 			return "base_rise_0" if _rising else "base_melt_0"
 		_prev_melt = melt
 		if pose != "":
+			if pose == "fly_0" and Spr.tex("boss_leak_%s_fly_1" % form) != null:
+				return "%s_fly_%d" % [form, int(t * 7.0) % 4]
 			return "%s_%s" % [form, pose]
 		if mood == 2:
 			return "%s_hurt_0" % form
 		if mood == 1:
 			return "%s_atk_%d" % [form, atk]
 		if walk > 0.2:
+			if Spr.tex("boss_leak_%s_walk_2" % form) != null:
+				return "%s_walk_%d" % [form, int(t * 9.0 * minf(1.3, walk)) % 4]
 			return "%s_walk_%d" % [form, int(t * 6.0) % 2]
+		if frozen <= 0.0 and Spr.tex("boss_leak_%s_idle_1" % form) != null:
+			# respiración en bucle 0 1 2 3 2 1
+			var seq := [0, 1, 2, 3, 2, 1]
+			return "%s_idle_%d" % [form, seq[int(t * 5.0) % 6]]
 		return "%s_idle_0" % form
 
 	func _draw_sprite(col: Color) -> bool:
 		var n := _sprite_name()
 		var tex: Texture2D = Spr.tex("boss_leak_" + n)
 		if tex == null:
-			tex = Spr.tex("boss_leak_%s_idle_0" % form)
+			n = "%s_idle_0" % form
+			tex = Spr.tex("boss_leak_" + n)
 			if tex == null:
 				return false
-		var sz := tex.get_size()
-		# las poses quietas y de caminar miran al frente; las de ataque se voltean hacia el objetivo
-		var flip := face < 0.0 and (mood == 1 or pose.begins_with("punch")) and not n.begins_with("base_melt")
-		var bob := sin(t * 2.2) * 1.0 if walk < 0.2 and mood == 0 else 0.0
-		draw_set_transform(Vector2(0, 6 + bob), 0.0, Vector2(-scale_k if flip else scale_k, scale_k))
-		draw_texture(tex, Vector2(-sz.x * 0.5, -sz.y), col)
-		draw_set_transform(Vector2.ZERO)
+		if n != _cur:
+			# cambio de pose: se funde con la anterior y "rebota" (salvo los cuadros de caminar entre sí)
+			var same_group := _cur.rstrip("0123456789") == n.rstrip("0123456789")
+			_old_tex = Spr.tex("boss_leak_" + _cur) if _cur != "" else null
+			_blend = 0.35 if same_group else 0.0
+			if not same_group:
+				_pop = 1.0
+				_pose_t = 0.0
+			_cur = n
+		var flip := _flip()
+		var fz := frozen
+		var alive := 1.0 - fz                      # congelado = rígido
+		# respiración (vertical) y paso (rebote + balanceo)
+		var breath := sin(t * 2.4) * 0.03 * alive
+		var step := 0.0
+		var sway := 0.0
+		if walk > 0.2:
+			step = absf(sin(t * 6.0 * PI / 2.0)) * 4.0 * minf(walk, 1.0)
+			sway = sin(t * 6.0 * PI / 2.0) * 0.05 * minf(walk, 1.0)
+		# estirar/aplastar: rebote al cambiar de pose, estirarse en el ataque, aplastarse al recibir daño
+		var pop := _pop * _pop
+		var sx := 1.0 - breath * 0.5 + pop * 0.12 - _hit * 0.1
+		var sy := 1.0 + breath - pop * 0.1 + _hit * 0.08
+		if mood == 1:
+			var lunge := sin(clampf(_pose_t / 0.35, 0.0, 1.0) * PI)
+			sx += lunge * 0.06
+			sy -= lunge * 0.04
+		if pose == "fly_0":
+			step = -6.0 - sin(t * 3.0) * 5.0
+		# inercia: la parte de arriba se queda atrás al moverse (inclinación del metal)
+		var skew := clampf(_vel.x / 900.0, -0.22, 0.22) * alive + sway
+		var off := Vector2(0, 6 - step)
+		if mood == 1:
+			off.x += face * sin(clampf(_pose_t / 0.35, 0.0, 1.0) * PI) * 7.0
+		if _hit > 0.0:
+			off.x += sin(t * 70.0) * 4.0 * _hit
+		# estela
+		for g in _ghosts:
+			var gt: Texture2D = g[1]
+			var a: float = clampf(g[3] / 0.25, 0.0, 1.0) * 0.45 * col.a
+			_strips(gt, to_local(g[0]) + Vector2(0, 6), Vector2(scale_k, scale_k), 0.0, g[2], Color(0.75, 0.85, 1.0, a), 0.0)
+		# ondas del metal: más fuertes al caminar, transformarse o recibir daño
+		var amp := (0.8 + walk * 0.8 + _hit * 3.5 + (1.0 - _blend) * 2.0 + (2.5 if n.begins_with("base_") and melt > 0.12 else 0.0)) * alive
+		if form == "legend":
+			amp += 0.8
+		var sc := Vector2(scale_k * sx, scale_k * sy)
+		_strips(tex, off, sc, skew, flip, col, amp)
+		if _old_tex and _blend < 1.0:
+			_strips(_old_tex, off, sc, skew, flip, Color(col, col.a * (1.0 - _blend)), amp)
+		# gotas que caen
+		var drop := Spr.tex("boss_leak_drop")
+		for d in _drips:
+			var dp: Vector2 = d[0]
+			if drop:
+				var ds := drop.get_size() * 0.32
+				draw_texture_rect(drop, Rect2(dp - Vector2(ds.x * 0.5, ds.y), ds), false, Color(1, 1, 1, d[2] * col.a))
 		return true
+
+	## Dibuja la textura en tiras horizontales que ondulan (metal líquido). Pies en `off`.
+	func _strips(tex: Texture2D, off: Vector2, sc: Vector2, skew: float, flip: bool, col: Color, amp: float) -> void:
+		var sz := tex.get_size()
+		var fx := -1.0 if flip else 1.0
+		draw_set_transform_matrix(Transform2D(Vector2(sc.x * fx, 0), Vector2(skew * sc.y, sc.y), off))
+		if amp < 0.05:
+			draw_texture(tex, Vector2(-sz.x * 0.5, -sz.y), col)
+			draw_set_transform(Vector2.ZERO)
+			return
+		var hstrip := 4.0
+		var y := 0.0
+		while y < sz.y:
+			var h := minf(hstrip, sz.y - y)
+			var k := 1.0 - y / sz.y                       # 1 arriba, 0 en los pies
+			var wave := sin(t * 5.0 - y * 0.09) * amp * (0.35 + 0.65 * k) + sin(t * 9.0 + y * 0.21) * amp * 0.25
+			draw_texture_rect_region(tex, Rect2(Vector2(-sz.x * 0.5 + wave * fx, -sz.y + y), Vector2(sz.x, h)), Rect2(0, y, sz.x, h), col)
+			y += hstrip
+		draw_set_transform(Vector2.ZERO)
 
 	func _arm(sh: Vector2, rot: float, tint: Color, fz: float, right: bool) -> void:
 		var dir := Vector2(0, 1).rotated(-rot)
@@ -1389,6 +1667,8 @@ class ClashFx extends Node2D:
 	func _draw() -> void:
 		var k := t / life
 		var a := 1.0 - k
+		if U.fx(self, "clash", mini(3, int(k * 6.0)), Vector2.ZERO, 260.0 + 140.0 * k, 0.0, Color(1, 1, 1, minf(1.0, a * 1.6))):
+			return
 		for i in 14:
 			var an := TAU * i / 14.0 + t * 3.0
 			var l := 60.0 + 140.0 * k + 30.0 * sin(i * 7.0)
@@ -1439,6 +1719,8 @@ class StarRain extends Node2D:
 			var p: Vector2 = e[0] - global_position
 			var v: Vector2 = e[1]
 			var col := Color.from_hsv(0.55 + 0.25 * float(e[2]), 0.25, 1.0)
+			if U.fx(self, "clash", 4 + (int(t * 12.0 + float(e[2]) * 8.0) % 4), p, 38.0, v.angle() - PI * 0.5, Color.WHITE, false, true):
+				continue
 			draw_line(p - v.normalized() * 26.0, p, Color(col, 0.4), 5.0)
 			U.star(self, p, 7, col, t * 8.0 + float(e[2]) * 6.0)
 
