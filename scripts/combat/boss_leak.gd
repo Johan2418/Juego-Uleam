@@ -253,6 +253,12 @@ func _choose_attack() -> void:
 	if pick == "horda" and get_tree().get_nodes_in_group("boss_minion").size() >= 4:
 		pick = "tentaculos"
 	_last = pick
+	start_attack(pick)
+
+
+## Empieza un ataque concreto: pose/animación del cuerpo, nombre en pantalla y la corrutina.
+## (También lo usan las pruebas para lanzar cada ataque con su animación.)
+func start_attack(pick: String) -> void:
 	_tok += 1
 	state = "attack"
 	velocity = Vector2.ZERO

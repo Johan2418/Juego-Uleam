@@ -136,10 +136,8 @@ func _run() -> void:
 		boss.get("body").set("form", f)
 		for a in Leak.POOL[f] + ["filtracion"]:
 			boss.call("_interrupt")
-			boss.set("state", "attack")
-			boss.set("_tok", int(boss.get("_tok")) + 1)
-			boss.call("_atk_" + a, int(boss.get("_tok")))
-			await _wait(1.9)
+			boss.call("start_attack", a)
+			await _wait(2.4)
 			if not is_instance_valid(boss):
 				errors += 1
 		print("  forma ", f, " ok")
