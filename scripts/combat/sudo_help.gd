@@ -5,7 +5,8 @@ extends Node2D
 ## lanza uno de sus ataques de los modelos GPT contra el jefe y se va.
 ##   TERRA  placas tectónicas: una grieta de lava corre hasta el jefe (4 de daño)
 ##   LUNA   tres lunas que orbitan y se estrellan contra el jefe (1 + 1 + 2)
-##   SOL    llamarada: un rayo de fuego del Sol al jefe (2 + 2)
+##   SOL    llamarada: un chorro de fuego del Sol al jefe (2 + 2)
+## Todo con arte generado: rayo/datos/cósmico/fuego/sol de Sudo y las grietas de lava ("forge").
 ## La carga se llena con el tiempo (COOLDOWN s) y un poco con cada golpe que das (`on_damage`).
 ## La arena (boss_arena.gd) lo crea con `SudoHelp.attach(arena)`. Sin class_name: cargar con preload.
 
@@ -122,8 +123,10 @@ func call_sudo(kind: String = "") -> void:
 	var sudo := Fx.SudoAlly.new()
 	arena.add_child(sudo)
 	sudo.global_position = spot
+	sudo.pose = "arrive"
+	_sfx("fxbolt", spot, 1.4, [4, 5, 6, 7], 12.0, true)
+	await get_tree().create_timer(0.3).timeout
 	sudo.pose = "shout"
-	Epic.ring(arena, spot, GREEN, 200.0, 0.45, 8.0)
 	var bubble := Bubble.new()
 	bubble.text = str(LINES[kind])
 	sudo.add_child(bubble)
@@ -138,11 +141,16 @@ func call_sudo(kind: String = "") -> void:
 			_:
 				await _sol(sudo, b)
 	sudo.pose = "thumb"
-	await get_tree().create_timer(0.5).timeout
-	var tw := sudo.create_tween()
-	tw.tween_property(sudo, "modulate:a", 0.0, 0.35)
-	tw.tween_callback(sudo.queue_free)
-	Epic.burst(arena, spot + Vector2(0, -60), GREEN, 14, 200.0)
+	await get_tree().create_timer(0.6).timeout
+	sudo.pose = "leave"
+	await get_tree().create_timer(0.35).timeout
+	# se va en su rayo verde (el rayo al revés) y una nube de datos
+	if is_instance_valid(sudo):
+		_sfx("fxbolt", sudo.global_position, 1.3, [4, 3, 2, 1, 0], 14.0, true)
+		_sfx("fxdata", sudo.global_position + Vector2(0, -70), 0.9, [0, 1, 2, 4, 5, 6, 7], 14.0)
+		var tw := sudo.create_tween()
+		tw.tween_property(sudo, "modulate:a", 0.0, 0.25)
+		tw.tween_callback(sudo.queue_free)
 	busy = false
 
 
@@ -157,44 +165,75 @@ func _core(b: Node2D) -> Vector2:
 	return b.global_position + Vector2(0, -80)
 
 
+## Animación de un efecto de Sudo (boss_sudo_<prefix>_N) en la arena.
+func _sfx(prefix: String, at: Vector2, k: float, frames: Array = [0, 1, 2, 3, 4, 5, 6, 7], fps: float = 14.0, ground: bool = false, rot: float = 0.0, z: int = 10) -> Node2D:
+	var an := SudoFx.Anim.new()
+	an.prefix = prefix
+	an.frames = frames
+	an.fps = fps
+	an.k = k
+	an.ground = ground
+	an.rot = rot
+	arena.add_child(an)
+	an.z_index = z
+	an.global_position = at
+	return an
+
+
 func _terra(sudo: Node2D, b: Node2D) -> void:
 	sudo.set("pose", "slam")
+	await get_tree().create_timer(0.25).timeout
 	var from := sudo.global_position
 	var to := b.global_position
 	Epic.cam_punch(get_tree(), 0.04, 0.2)
+	_sfx("fxfire", from + Vector2(0, -10), 0.6, [0, 1, 2, 3], 16.0)
+	# la placa se abre: grietas de lava que hacen erupción una tras otra hasta el jefe
 	for i in 8:
-		var p := from.lerp(to, (i + 1) / 8.0)
-		Epic.burst(arena, p, Color(1, 0.5, 0.15), 10, 260.0)
-		Epic.scorch(arena, p, Color(1, 0.45, 0.1), 30.0, 1.6)
-		GameFeel.dust(arena, p, 4, Vector2.ZERO, 5.0, Vector2(20, 5))
+		var p := from.lerp(to, (i + 1) / 8.0) + Vector2(randf_range(-10, 10), randf_range(-6, 6))
+		Fx.FxAnim.play(arena, "forge", p, 120.0 + i * 8.0, 0.55, true, 6)
 		await get_tree().create_timer(0.05).timeout
 	if is_instance_valid(b):
-		Epic.ring(arena, b.global_position, Color(1, 0.55, 0.2), 200.0, 0.4, 10.0)
+		_sfx("fxfire", b.global_position + Vector2(0, -50), 1.5, [1, 2, 3, 4, 5, 6, 7], 14.0)
+		Fx.FxAnim.play(arena, "forge", b.global_position, 240.0, 0.6, true, 7)
+		Epic.cam_punch(get_tree(), 0.06, 0.25)
 		_hit(b, 4, from)
-	await get_tree().create_timer(0.3).timeout
+	await get_tree().create_timer(0.35).timeout
 
 
 func _luna(sudo: Node2D, b: Node2D) -> void:
 	sudo.set("pose", "invoke")
 	var moons: Array = []
+	var center := sudo.global_position + Vector2(0, -120)
 	for i in 3:
 		var m := Fx.Astro.new()
 		m.kind = "luna"
 		arena.add_child(m)
-		m.global_position = sudo.global_position + Vector2(cos(TAU * i / 3.0) * 50.0, -120 + sin(TAU * i / 3.0) * 25.0)
+		m.global_position = center
 		moons.append(m)
-	await get_tree().create_timer(0.5).timeout
+		_sfx("fxcosmic", center, 0.35, [0, 1, 2], 14.0)
+	# las lunas salen y orbitan alrededor de Sudo antes de lanzarse
+	var orbit := create_tween()
+	orbit.tween_method(func(v: float) -> void:
+		for j in moons.size():
+			var mm: Node2D = moons[j]
+			if is_instance_valid(mm):
+				var ang := TAU * j / 3.0 + v * TAU * 1.2
+				var rad := 70.0 * minf(1.0, v * 3.0)
+				mm.global_position = center + Vector2(cos(ang) * rad, sin(ang) * rad * 0.45), 0.0, 1.0, 0.7)
+	await orbit.finished
 	for i in 3:
 		var m: Node2D = moons[i]
 		if not is_instance_valid(b) or not is_instance_valid(m):
 			break
+		sudo.set("pose", "throw")
 		var tw := m.create_tween()
 		tw.tween_property(m, "global_position", _core(b), 0.22).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 		await tw.finished
-		Epic.burst(arena, m.global_position, Color(0.85, 0.85, 1.0), 12, 260.0)
+		_sfx("fxcosmic", m.global_position, 0.75 if i < 2 else 1.1, [2, 3, 4, 5, 6, 7], 16.0, false, 0.0, 11)
 		m.queue_free()
 		_hit(b, 2 if i == 2 else 1, sudo.global_position)
 		await get_tree().create_timer(0.12).timeout
+		sudo.set("pose", "invoke")
 	for m in moons:
 		if is_instance_valid(m):
 			m.queue_free()
@@ -206,9 +245,15 @@ func _sol(sudo: Node2D, b: Node2D) -> void:
 	sun.kind = "sol"
 	arena.add_child(sun)
 	sun.global_position = sudo.global_position + Vector2(0, -150)
-	Epic.charge(arena, sun.global_position, Color(1, 0.7, 0.2), 0.5, 90.0)
-	await get_tree().create_timer(0.5).timeout
-	var beam := FlareLine.new()
+	# el Sol crece y se enciende (cuadros 0-4 del sol de Sudo) antes de escupir la llamarada
+	var grow := _sfx("fxsun", sun.global_position, 0.8, [0, 1, 2, 3, 4, 3, 4], 12.0, false, 0.0, 11)
+	sun.size = 10.0
+	create_tween().tween_property(sun, "size", 26.0, 0.5)
+	await get_tree().create_timer(0.55).timeout
+	if is_instance_valid(grow):
+		grow.queue_free()
+	sudo.set("pose", "throw")
+	var beam := Fx.FlareStream.new()
 	beam.a = sun.global_position
 	beam.target = b
 	arena.add_child(beam)
@@ -216,32 +261,11 @@ func _sol(sudo: Node2D, b: Node2D) -> void:
 		await get_tree().create_timer(0.3).timeout
 		if is_instance_valid(b):
 			_hit(b, 2, sun.global_position)
-			Epic.burst(arena, _core(b), Color(1, 0.6, 0.2), 14, 300.0)
+			_sfx("fxfire", _core(b), 1.0, [2, 3, 4, 5, 6, 7], 16.0, false, 0.0, 11)
 	await get_tree().create_timer(0.25).timeout
 	beam.queue_free()
+	_sfx("fxsun", sun.global_position, 0.9, [7, 6, 5], 10.0)
 	sun.queue_free()
-
-
-class FlareLine extends Node2D:
-	var a := Vector2.ZERO
-	var target: Node2D
-	var t := 0.0
-
-	func _ready() -> void:
-		z_index = 8
-
-	func _process(delta: float) -> void:
-		t += delta
-		queue_redraw()
-
-	func _draw() -> void:
-		if target == null or not is_instance_valid(target):
-			return
-		var b: Vector2 = target.global_position + Vector2(0, -80)
-		var w := 26.0 + sin(t * 50.0) * 4.0
-		draw_line(a - global_position, b - global_position, Color(1, 0.5, 0.1, 0.5), w * 1.8)
-		draw_line(a - global_position, b - global_position, Color(1, 0.8, 0.3, 0.9), w)
-		draw_line(a - global_position, b - global_position, Color(1, 1, 0.9), w * 0.35)
 
 
 class Bubble extends Node2D:

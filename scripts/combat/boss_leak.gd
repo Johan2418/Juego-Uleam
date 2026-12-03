@@ -86,13 +86,15 @@ const NAMES := {
 }
 ## Pose del sprite de grokbot que usa cada ataque (boss_leak_<forma>_atk_N, N = pose 4..7 de su hoja).
 const ATK_POSE := {
-	"tajo_giratorio": 1, "rayo_espada": 2, "bumeran": 3, "bombas": 0,
+	"tajo_giratorio": 1, "rayo_espada": 1, "bumeran": 3, "bombas": 0,
 	"cuchillos": 0, "viento": 1, "francotirador": 2, "anclas": 3, "trampa": 3,
 	"atadura": 0, "kunai": 1, "velo": 1, "resplandor": 2, "singularidad": 0, "fisura": 3, "carnero": 3,
 	"aguja": 0, "embestida": 1, "seda": 2, "descenso": 3, "espiritu": 0,
 	"martillo": 0, "escudo": 1, "rayo_pecho": 2, "telarana": 3,
 	"cohete": 0, "garra": 1, "lengua": 2, "tentaculos": 3, "horda": 3,
 }
+## Pose para PREPARAR el golpe cuando la hoja tiene una que sirve (si no, respira agitado con los cuadros de idle).
+const WIND_POSE := {"rayo_espada": 2, "heroe": 2}
 const PHASE_POSE := {"heroe": 1, "agente": 0, "campeon": 0, "aguijon": 2, "vengador": 0, "bio": 0}
 
 const PHASE_ATK := {
@@ -256,6 +258,9 @@ func _choose_attack() -> void:
 	velocity = Vector2.ZERO
 	body.mood = 1
 	body.atk = int(ATK_POSE.get(pick, randi() % 4))
+	body.atk_name = pick
+	body.wind_atk = int(WIND_POSE.get(pick, -1))
+	body.windup(0.3)
 	_say(str(NAMES.get(pick, pick.to_upper())), accent(), 1.0)
 	call("_atk_" + pick, _tok)
 
@@ -355,8 +360,21 @@ func _point_l(at: Vector2, time: float = 0.15) -> void:
 
 func _windup(tok: int, time: float = 0.35) -> bool:
 	_tw(body, "arm_r", PI * 0.85, time)
-	Epic.charge(get_parent(), _hand_r(), accent(), time, 70.0)
+	body.windup(time)
+	_charge_fx(_hand_r(), time, 90.0)
 	return await _wait(time, tok)
+
+
+## Carga de energía con arte (orbe del rayo, cuadros 0-3) en vez de círculos de código.
+func _charge_fx(at: Vector2, time: float, size: float = 110.0) -> void:
+	Fx.FxAnim.play(get_parent(), "beam", at, size, maxf(0.2, time), false, 9, Vector2i(0, 3))
+
+
+## Mira hacia `at` (voltea la pose) y suelta el golpe durante `d` s.
+func _act_toward(at: Vector2, d: float = 0.3) -> void:
+	if absf(at.x - global_position.x) > 8.0:
+		body.face = signf(at.x - global_position.x)
+	body.act(d)
 
 
 func _shake(strength: float, time: float) -> void:
@@ -398,6 +416,10 @@ func hurt_player(amount: int, from: Vector2, unblockable: bool = false) -> void:
 
 
 func _proj(kind: String, at: Vector2, vel: Vector2, o: Dictionary = {}) -> Node2D:
+	if at.distance_to(global_position) < 260.0:
+		_act_toward(at + vel * 0.3 if vel.length() > 1.0 else (_player_body() if _player_ok() else at), 0.28)
+	else:
+		_act_toward(at, 0.24)
 	var p := Fx.Proj.new()
 	p.boss = self
 	p.player = player
@@ -412,6 +434,11 @@ func _proj(kind: String, at: Vector2, vel: Vector2, o: Dictionary = {}) -> Node2
 
 
 func _zone(style: String, at: Vector2, o: Dictionary = {}) -> Node2D:
+	if o.get("follow", null) == self:
+		body.windup(float(o.get("warn", 0.4)))
+		_launch_act(float(o.get("warn", 0.4)), float(o.get("active", 0.3)) + 0.15)
+	else:
+		_act_toward(at, 0.3)
 	var z := Fx.Zone.new()
 	z.boss = self
 	z.player = player
@@ -424,6 +451,11 @@ func _zone(style: String, at: Vector2, o: Dictionary = {}) -> Node2D:
 
 
 func _beam(style: String, at: Vector2, angle: float, o: Dictionary = {}) -> Node2D:
+	if absf(cos(angle)) > 0.2:
+		body.face = signf(cos(angle))
+	var ch := float(o.get("charge", 0.6))
+	body.windup(ch)
+	_launch_act(ch, float(o.get("dur", 0.3)) + 0.2)
 	var b := Fx.Beam.new()
 	b.boss = self
 	b.player = player
@@ -437,6 +469,7 @@ func _beam(style: String, at: Vector2, angle: float, o: Dictionary = {}) -> Node
 
 
 func _field(style: String, at: Vector2, o: Dictionary = {}) -> Node2D:
+	_act_toward(at, 0.4)
 	var f := Fx.SlowField.new()
 	f.boss = self
 	f.player = player
@@ -448,10 +481,19 @@ func _field(style: String, at: Vector2, o: Dictionary = {}) -> Node2D:
 	return f
 
 
+## Suelta el golpe cuando termina la carga (rayos, giros que siguen al jefe).
+func _launch_act(delay: float, d: float) -> void:
+	var tok := _tok
+	get_tree().create_timer(maxf(0.01, delay)).timeout.connect(func() -> void:
+		if tok == _tok and is_instance_valid(body) and body.mood == 1:
+			body.act(d))
+
+
 ## Embestida: se desliza hasta `dest` haciendo daño al tocar (con estela).
 func _dash_to(dest: Vector2, time: float, tok: int, dmg: int = 2) -> bool:
 	_dashing = true
 	_dash_dmg = dmg
+	_act_toward(dest, time + 0.1)
 	var tw := _tw(self, "global_position", _clamp_arena(dest), time)
 	tw.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
 	var ghosts := int(time / 0.05)
@@ -496,7 +538,7 @@ func _atk_tajo_giratorio(tok: int) -> void:
 		if not await _dash_to(dest, 0.35, tok, 1):
 			return
 	_tw(body, "arm_r", -PI * 0.6, 0.35)
-	Epic.charge(get_parent(), _core(), accent(), 0.45, 120.0, self, CENTER)
+	_charge_fx(_core(), 0.45, 150.0)
 	_zone("spin", global_position, {"r": 160.0, "warn": 0.5, "active": 0.3, "dmg": 2, "follow": self, "col": accent()})
 	if not await _wait(0.5, tok):
 		return
@@ -834,7 +876,8 @@ func _atk_espiritu(tok: int) -> void:
 
 func _atk_martillo(tok: int) -> void:
 	_tw(body, "arm_r", PI, 0.3)
-	Epic.charge(get_parent(), _hand_r(), Color(0.6, 0.8, 1.0), 0.4, 80.0)
+	body.windup(0.4)
+	_charge_fx(_hand_r(), 0.4, 100.0)
 	if not await _wait(0.4, tok):
 		return
 	_proj("hammer", _hand_r(), _aim(_hand_r()) * 560.0, {"dmg": 2, "r": 18.0, "k": 1.3, "ret_after": 0.75, "spin": 16.0, "life": 3.0, "parryable": false})
@@ -948,16 +991,19 @@ func _atk_tentaculos(tok: int) -> void:
 func _atk_horda(tok: int) -> void:
 	_tw(body, "arm_r", PI * 0.9, 0.3)
 	_tw(body, "arm_l", -PI * 0.9, 0.3)
+	body.windup(0.4)
 	if not await _wait(0.4, tok):
 		return
 	for i in 3:
+		body.act(0.3)
 		var z := Fx.Zombie.new()
 		z.boss = self
 		z.arena = arena_rect
 		get_parent().add_child(z)
 		z.global_position = _clamp_arena(global_position + Vector2(-120 + i * 120, 90 + (i % 2) * 40))
 		Fx.LFx.burst(get_parent(), z.global_position, Fx.M_LIGHT, 10, 160.0)
-	if await _wait(0.7, tok):
+		await get_tree().create_timer(0.18).timeout
+	if await _wait(0.5, tok):
 		_end_attack(tok)
 
 
@@ -1044,10 +1090,13 @@ func _phase_attack(f: String, tok: int) -> bool:
 	Final.title(self, str(PHASE_ATK.get(f, "")), accent(), "", 1.2)
 	body.mood = 1
 	body.atk = int(PHASE_POSE.get(f, 0))
+	body.atk_name = "fase"
+	body.wind_atk = int(WIND_POSE.get(f, -1))
+	body.windup(0.5)
 	match f:
 		"heroe":
 			_tw(body, "arm_r", PI, 0.3)
-			Epic.charge(get_parent(), _hand_r(), accent(), 1.0, 160.0)
+			_charge_fx(_hand_r(), 1.0, 170.0)
 			_zone("spin", global_position, {"r": 250.0, "warn": 1.15, "active": 0.35, "dmg": 2, "follow": self, "col": accent()})
 			if not await _wait(1.5, tok):
 				return false
@@ -1588,7 +1637,7 @@ func _clash(i: int, tok: int) -> bool:
 	_tw(body, "lean", -0.25 if i % 2 == 0 else 0.25, 0.25)
 	body.face = signf(fist.dir.x) if absf(fist.dir.x) > 0.05 else 1.0
 	body.pose = "punch_0" if i % 2 == 0 else "punch_2"
-	Epic.charge(get_parent(), fist.global_position, Color(0.85, 0.9, 1.0), 0.4, 90.0)
+	_charge_fx(fist.global_position, 0.4, 110.0)
 	if not await _wait(0.35, tok):
 		return false
 	var dur: float = CLASH_DUR[i]
@@ -1724,9 +1773,12 @@ func _sudo_rescue(tok: int, rain: Node2D, center: Vector2) -> void:
 	_ally = Fx.SudoAlly.new()
 	get_parent().add_child(_ally)
 	_ally.global_position = spot
-	_ally.set("pose", "halt")
+	_ally.set("pose", "arrive")
 	Epic.flash(get_parent(), Color(0.6, 1.0, 0.75), 0.35, 0.3)
-	Fx.LFx.ring(get_parent(), spot, Color(0.45, 1.0, 0.65), 300.0, 0.5, 10.0)
+	_sudo_anim("fxbolt", spot, 1.7, [4, 5, 6, 7], 12.0, true)
+	get_tree().create_timer(0.35).timeout.connect(func() -> void:
+		if is_instance_valid(_ally):
+			_ally.set("pose", "halt"))
 	var shield := Fx.SudoShield.new()
 	get_parent().add_child(shield)
 	shield.global_position = center
@@ -1764,7 +1816,7 @@ func _sudo_rescue(tok: int, rain: Node2D, center: Vector2) -> void:
 		create_tween().tween_property(astros[i], "global_position", spot + offs[i], 0.6).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	Final.title(self, "ASTRA", Color(0.8, 0.75, 1.0), "sudo: permiso concedido", 1.6)
 	await get_tree().create_timer(1.0).timeout
-	var spiral := SudoFx.StarSpiral.new()
+	var spiral := Fx.Galaxy.new()
 	get_parent().add_child(spiral)
 	spiral.global_position = spot + Vector2(0, -250)
 	_cinema.append(spiral)
@@ -1773,7 +1825,7 @@ func _sudo_rescue(tok: int, rain: Node2D, center: Vector2) -> void:
 		create_tween().tween_property(a, "global_position", spot + Vector2(0, -250), 0.5)
 	_ally.set("pose", "invoke")
 	await get_tree().create_timer(0.55).timeout
-	var ball := SudoFx.AstraBall.new()
+	var ball := Fx.AstraOrb.new()
 	ball.r = 18.0
 	get_parent().add_child(ball)
 	ball.global_position = spot + Vector2(0, -250)
@@ -1815,6 +1867,20 @@ func _sudo_rescue(tok: int, rain: Node2D, center: Vector2) -> void:
 	hp = 0
 	hp_changed.emit(hp, MAX_HP)
 	_die()
+
+
+## Efecto animado de Sudo (boss_sudo_<prefix>_N).
+func _sudo_anim(prefix: String, at: Vector2, k: float, frames: Array, fps: float = 14.0, ground: bool = false) -> Node2D:
+	var an := SudoFx.Anim.new()
+	an.prefix = prefix
+	an.frames = frames
+	an.fps = fps
+	an.k = k
+	an.ground = ground
+	get_parent().add_child(an)
+	an.global_position = at
+	_cinema.append(an)
+	return an
 
 
 func _finisher() -> void:

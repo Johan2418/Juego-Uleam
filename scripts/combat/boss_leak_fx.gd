@@ -1161,10 +1161,55 @@ class Body extends Node2D:
 	var _ghosts: Array = []        ## estela: [pos global, textura, flip, vida]
 	var _drips: Array = []         ## gotas que caen del cuerpo: [pos local, vel y, vida]
 	var _drip_cd := 0.6
+	# animación de ataque: preparar (coil) → soltar (act) → recuperar; nunca una pose fija
+	var wind_atk := -1             ## pose atk_N para prepararse (-1 = respiración agitada con los cuadros de idle)
+	var atk_name := ""             ## ataque actual (busca boss_leak_<forma>_<ataque>_0..3 si grokbot los dibujó)
+	var _act := 0.0                ## > 0: está soltando el golpe / lanzamiento
+	var _act_d := 0.3
+	var _wind := 0.0               ## > 0: se está preparando (tiempo que le queda)
+	var _wind_d := 0.3
+	var _since_act := 9.0          ## tiempo desde el último lanzamiento
+
+	## Suelta un golpe/lanzamiento: pose de ataque con estocada durante `d` s.
+	func act(d: float = 0.3) -> void:
+		_act = maxf(_act, d)
+		_act_d = maxf(d, 0.12)
+		_wind = 0.0
+		_since_act = 0.0
+		_pop = 1.0
+		_pose_t = 0.0
+		var tex := Spr.tex("boss_leak_" + _cur) if _cur != "" else null
+		if tex and invisible < 0.5 and melt < 0.5:
+			_ghosts.append([global_position - Vector2(face * 14.0, 0), tex, _flip(), 0.12])
+
+	## Se prepara (se encoge, se echa hacia atrás y tiembla) durante `d` s.
+	func windup(d: float = 0.35) -> void:
+		if _act > 0.05:
+			return
+		_wind = d
+		_wind_d = maxf(d, 0.1)
+
+	## Fase de la animación de ataque: "wind", "act", "follow" (se recupera) o "ready" (en guardia).
+	func atk_phase() -> String:
+		if _wind > 0.0:
+			return "wind"
+		if _act > 0.0:
+			return "act" if _act > _act_d * 0.45 or _act > 0.5 else "follow"
+		if _since_act < 0.22:
+			return "follow"
+		if maxf(arm_r, arm_l) > 1.3:
+			return "wind"
+		return "ready"
 
 	func _process(delta: float) -> void:
 		t += delta
 		_pose_t += delta
+		_act = maxf(0.0, _act - delta)
+		_wind = maxf(0.0, _wind - delta)
+		_since_act += delta
+		if mood != 1:
+			_act = 0.0
+			_wind = 0.0
 		_blend = minf(1.0, _blend + delta / 0.12)
 		_pop = move_toward(_pop, 0.0, delta * 5.0)
 		_hit = move_toward(_hit, 0.0, delta * 3.0)
@@ -1277,6 +1322,21 @@ class Body extends Node2D:
 		if mood == 2:
 			return "%s_hurt_0" % form
 		if mood == 1:
+			var ph := atk_phase()
+			# animación propia del ataque (hoja de grokbot): 0 preparar, 1 soltar, 2 seguir, 3 guardia
+			if atk_name != "" and Spr.tex("boss_leak_%s_%s_0" % [form, atk_name]) != null:
+				var fi: int = {"wind": 0, "act": 1, "follow": 2, "ready": 3}[ph]
+				if Spr.tex("boss_leak_%s_%s_%d" % [form, atk_name, fi]) != null:
+					return "%s_%s_%d" % [form, atk_name, fi]
+			if ph == "act" or ph == "follow" or _vel.length() > 320.0:
+				return "%s_atk_%d" % [form, atk]
+			if ph == "wind" and wind_atk >= 0:
+				return "%s_atk_%d" % [form, wind_atk]
+			# preparándose o en guardia: respira rápido (cuadros de idle) listo para el siguiente golpe
+			if Spr.tex("boss_leak_%s_idle_1" % form) != null:
+				var seq2 := [0, 1, 2, 3, 2, 1]
+				var fps := 10.0 if ph == "wind" else 7.0
+				return "%s_idle_%d" % [form, seq2[int(t * fps) % 6]]
 			return "%s_atk_%d" % [form, atk]
 		if walk > 0.2:
 			if Spr.tex("boss_leak_%s_walk_2" % form) != null:
@@ -1319,17 +1379,37 @@ class Body extends Node2D:
 		var pop := _pop * _pop
 		var sx := 1.0 - breath * 0.5 + pop * 0.12 - _hit * 0.1
 		var sy := 1.0 + breath - pop * 0.1 + _hit * 0.08
-		if mood == 1:
-			var lunge := sin(clampf(_pose_t / 0.35, 0.0, 1.0) * PI)
-			sx += lunge * 0.06
-			sy -= lunge * 0.04
+		var ph := atk_phase() if mood == 1 else ""
+		var coil := 0.0      # 0..1 preparándose
+		var lunge := 0.0     # 0..1 estocada al soltar
+		var recoil := 0.0    # vibración mientras sostiene un ataque largo (rayo, giro)
+		if ph == "wind":
+			coil = 1.0 if _wind <= 0.0 else clampf(1.0 - _wind / _wind_d, 0.0, 1.0)
+			coil = 0.35 + 0.65 * coil
+		elif ph == "act" or ph == "follow":
+			lunge = sin(clampf(_pose_t / 0.3, 0.0, 1.0) * PI) if _pose_t < 0.3 else 0.0
+			if _act > 0.5:
+				recoil = 1.0
+		elif ph == "ready":
+			# en guardia: balanceo de peso y respiración agitada
+			sx += sin(t * 7.0) * 0.015
+			sy += sin(t * 7.0 + 1.0) * 0.02
+		sx += lunge * 0.09 + coil * 0.05 * alive
+		sy += -lunge * 0.06 - coil * 0.07 * alive
 		if pose == "fly_0":
 			step = -6.0 - sin(t * 3.0) * 5.0
 		# inercia: la parte de arriba se queda atrás al moverse (inclinación del metal)
 		var skew := clampf(_vel.x / 900.0, -0.22, 0.22) * alive + sway
 		var off := Vector2(0, 6 - step)
 		if mood == 1:
-			off.x += face * sin(clampf(_pose_t / 0.35, 0.0, 1.0) * PI) * 7.0
+			off.x += face * (lunge * 16.0 - coil * 9.0)
+			skew += -face * coil * 0.12 + face * lunge * 0.1
+			if coil > 0.0:
+				off.x += sin(t * 55.0) * 1.6 * coil      # tiembla de tensión
+			if recoil > 0.0:
+				off += Vector2(sin(t * 60.0), cos(t * 47.0)) * 2.2
+			elif ph == "ready":
+				off.x += sin(t * 3.5) * 3.0
 		if _hit > 0.0:
 			off.x += sin(t * 70.0) * 4.0 * _hit
 		# estela
@@ -1338,7 +1418,7 @@ class Body extends Node2D:
 			var a: float = clampf(g[3] / 0.25, 0.0, 1.0) * 0.45 * col.a
 			_strips(gt, to_local(g[0]) + Vector2(0, 6), Vector2(scale_k, scale_k), 0.0, g[2], Color(0.75, 0.85, 1.0, a), 0.0)
 		# ondas del metal: más fuertes al caminar, transformarse o recibir daño
-		var amp := (0.8 + walk * 0.8 + _hit * 3.5 + (1.0 - _blend) * 2.0 + (2.5 if n.begins_with("base_") and melt > 0.12 else 0.0)) * alive
+		var amp := (0.8 + walk * 0.8 + coil * 1.6 + lunge * 2.0 + recoil * 1.5 + _hit * 3.5 + (1.0 - _blend) * 2.0 + (2.5 if n.begins_with("base_") and melt > 0.12 else 0.0)) * alive
 		if form == "legend":
 			amp += 0.8
 		var sc := Vector2(scale_k * sx, scale_k * sy)
@@ -1768,8 +1848,11 @@ class StarRain extends Node2D:
 
 ## Domo verde de Sudo que frena la lluvia (sudo: permiso denegado).
 class SudoShield extends Node2D:
+	## Escudo de Sudo en el final: anillo de su rayo en el suelo, chispas de datos que suben
+	## y, si grokbot dibujó la cúpula (boss_sudo_fxshield_0..7), la cúpula animada.
 	var k := 0.0
 	var t := 0.0
+	const CMDS := ["sudo", "chmod 000", "rm -rf", "deny", "403", "kill -9", "root", "#"]
 
 	func _ready() -> void:
 		z_index = 13
@@ -1778,32 +1861,71 @@ class SudoShield extends Node2D:
 		t += delta
 		queue_redraw()
 
+	func _sprite(name: String, at: Vector2, w: float, col: Color, rot: float = 0.0, sy: float = 1.0) -> void:
+		var tex := Spr.tex("boss_sudo_" + name)
+		if tex == null:
+			return
+		var sz := tex.get_size()
+		var sc := w / maxf(sz.x, 1.0)
+		draw_set_transform(at, rot, Vector2(sc, sc * sy))
+		draw_texture(tex, -sz * 0.5, col)
+		draw_set_transform(Vector2.ZERO)
+
 	func _draw() -> void:
 		if k <= 0.0:
 			return
-		U.ell(self, Vector2(0, -40), Vector2(110, 120) * k, Color(0.3, 1.0, 0.6, 0.14))
-		U.ell_line(self, Vector2(0, -40), Vector2(110, 120) * k, Color(0.5, 1.0, 0.7, 0.85), 4.0)
+		var green := Color(0.6, 1.0, 0.75)
+		# cúpula dibujada por grokbot (si existe)
+		var dome := Spr.tex("boss_sudo_fxshield_0")
+		if dome:
+			_sprite("fxshield_%d" % (int(t * 10.0) % 8), Vector2(0, -60), 260.0 * k, Color(1, 1, 1, 0.9))
+		# anillo del rayo verde en el suelo, girando
+		for i in 2:
+			var fr := 5 + (int(t * 8.0) + i) % 2
+			_sprite("fxbolt_%d" % fr, Vector2(0, 2), (250.0 + 14.0 * sin(t * 5.0 + i)) * k, Color(1, 1, 1, 0.85 - 0.35 * i))
+		# chispas de datos que suben alrededor (cúpula de luz)
+		for i in 9:
+			var ang := TAU * i / 9.0 + t * 0.9
+			var y := -fmod(t * 90.0 + i * 37.0, 230.0)
+			var x := cos(ang) * 115.0 * k * (1.0 - absf(y) / 300.0)
+			var fr2 := 4 + (int(t * 12.0) + i) % 4
+			_sprite("fxdata_%d" % fr2, Vector2(x, y), 54.0 * k, Color(green, 0.75 * (1.0 - absf(y) / 260.0)))
+		# rayos verdes en el borde, de vez en cuando
+		var bi := int(t * 3.0) % 4
+		var bt := fmod(t * 3.0, 1.0)
+		if bt < 0.5:
+			var bx: float = [-105.0, 95.0, -60.0, 70.0][bi] * k
+			_sprite("fxbolt_%d" % (2 + int(bt * 6.0)), Vector2(bx, -80), 70.0 * k, Color(1, 1, 1, 0.6))
 		for i in 8:
-			var y := -150.0 + i * 30.0 + fmod(t * 40.0, 30.0)
-			U.text(self, Vector2(-100 * k, y), ["sudo", "chmod 000", "rm -rf", "deny", "403", "kill -9", "root", "#"][i], 10, Color(0.6, 1.0, 0.75, 0.5 * k))
+			var yy := -150.0 + i * 30.0 + fmod(t * 40.0, 30.0)
+			U.text(self, Vector2(-100 * k, yy), CMDS[i], 10, Color(0.6, 1.0, 0.75, 0.4 * k))
 
 
-## SUDO como aliado en la arena: usa sus poses (boss_sudo_<pose>) o una figura provisional.
+## SUDO como aliado en la arena: anima sus poses (boss_sudo_<cuadro>) encadenando los cuadros que existen.
 class SudoAlly extends Node2D:
 	const SCALE := 0.8
 	var pose := "stand"
 	var t := 0.0
 	var _since := 0.0
 	var _last := ""
+	var _pop := 0.0
+	## pose: [cuadros, fps, bucle]. Sin bucle: se queda en el último cuadro (y ese "respira").
 	const ANIMS := {
-		"stand": [["stand_0"], 1.0, false], "idle": [["idle_0", "idle_1", "idle_2", "idle_3"], 3.5, true],
-		"halt": [["halt_0"], 1.0, false], "raise": [["raise_0", "raise_1"], 8.0, false],
-		"charge": [["charge_0", "charge_1"], 6.0, true], "invoke": [["invoke_0", "invoke_1"], 5.0, true],
-		"throw": [["throw_0", "throw_1"], 8.0, false], "point": [["point_0", "point_1"], 3.0, true],
-		"thumb": [["thumb_0"], 1.0, false], "talk": [["talk_0", "talk_1"], 4.0, true], "slam": [["slam_0", "slam_1"], 8.0, false],
-		"shout": [["shout_0", "shout_1"], 6.0, true],
+		"stand": [["idle_0", "idle_1", "idle_2", "idle_3"], 3.5, true],
+		"idle": [["idle_0", "idle_1", "idle_2", "idle_3"], 3.5, true],
+		"halt": [["push_0", "halt_0"], 7.0, false],
+		"raise": [["raise_0", "raise_1"], 8.0, false],
+		"charge": [["crouch_0", "charge_0", "shout_0", "charge_0"], 6.0, true],
+		"invoke": [["raise_1", "invoke_0", "summon_0", "summon_1", "summon_0", "invoke_0"], 6.0, true],
+		"throw": [["raise_1", "push_0", "throw_0"], 9.0, false],
+		"point": [["point_0", "point_1"], 3.0, true],
+		"thumb": [["thumb_0", "clap_0", "thumb_0"], 2.5, false],
+		"talk": [["talk_0", "talk_1", "explain_0", "talk_1"], 3.0, true],
+		"slam": [["raise_1", "stomp_0", "slam_0"], 9.0, false],
+		"shout": [["spread_0", "spread_1", "shout_0"], 7.0, false],
+		"arrive": [["leap_0", "crouch_0", "spread_1"], 9.0, false],
+		"leave": [["wave_0", "victory_0"], 3.0, false],
 	}
-	const FALLBACK := {"halt": "raise", "charge": "raise", "invoke": "raise", "throw": "point", "thumb": "stand", "talk": "point", "slam": "raise", "shout": "raise"}
 
 	func _ready() -> void:
 		z_index = 3
@@ -1811,35 +1933,50 @@ class SudoAlly extends Node2D:
 
 	func _process(delta: float) -> void:
 		t += delta
+		_pop = move_toward(_pop, 0.0, delta * 5.0)
 		queue_redraw()
+
+	## Solo los cuadros que existen (si falta alguno, no se cae a la figura provisional).
+	func _frames(p: String) -> Array:
+		var a: Array = ANIMS.get(p, ANIMS["stand"])
+		var out: Array = []
+		for f in a[0]:
+			if Spr.tex("boss_sudo_" + str(f)) != null:
+				out.append(f)
+		if out.is_empty() and p != "stand":
+			return _frames("stand")
+		return out
 
 	func _frame() -> String:
 		var p := pose
 		if p != _last:
 			_last = p
 			_since = t
+			_pop = 1.0
 		var a: Array = ANIMS.get(p, ANIMS["stand"])
-		if Spr.tex("boss_sudo_" + str(a[0][0])) == null and FALLBACK.has(p):
-			a = ANIMS.get(FALLBACK[p], ANIMS["stand"])
-		var frames: Array = a[0]
+		var frames := _frames(p)
+		if frames.is_empty():
+			return ""
 		var i := int((t - _since) * float(a[1]))
 		i = i % frames.size() if bool(a[2]) else mini(i, frames.size() - 1)
 		return str(frames[i])
 
 	func _draw() -> void:
 		var tex := Spr.tex("boss_sudo_" + _frame())
-		if tex:
-			var sz := tex.get_size() * SCALE
-			draw_texture_rect(tex, Rect2(Vector2(-sz.x * 0.5, -sz.y), sz), false)
+		if tex == null:
 			return
-		draw_rect(Rect2(-14, -60, 12, 60), Color(0.91, 0.89, 0.81))
-		draw_rect(Rect2(2, -60, 12, 60), Color(0.91, 0.89, 0.81))
-		draw_rect(Rect2(-22, -118, 44, 60), Color(0.09, 0.09, 0.1))
-		U.text(self, Vector2(-20, -90), "CLUB IA", 8, Color(0.5, 1.0, 0.7), 40, HORIZONTAL_ALIGNMENT_CENTER)
-		draw_circle(Vector2(0, -136), 19, Color(0.79, 0.6, 0.46))
-		draw_rect(Rect2(-16, -134, 32, 16), Color(0.1, 0.075, 0.065))
-		if pose in ["raise", "halt", "charge", "invoke", "shout"]:
-			draw_line(Vector2(20, -112), Vector2(30, -160), Color(0.09, 0.09, 0.1), 9.0)
+		# respiración, rebote al cambiar de pose y temblor de esfuerzo al cargar
+		var hold := t - _since
+		var breath := sin(t * 3.0) * 0.025
+		var pop := _pop * _pop
+		var sc := Vector2(SCALE * (1.0 + pop * 0.1 - breath * 0.4), SCALE * (1.0 - pop * 0.08 + breath))
+		var off := Vector2.ZERO
+		if pose in ["charge", "invoke", "shout"]:
+			off.x = sin(t * 50.0) * 1.5
+		if pose == "arrive" and hold < 0.15:
+			off.y = -40.0 * (1.0 - hold / 0.15)
+		var sz := tex.get_size() * sc
+		draw_texture_rect(tex, Rect2(off + Vector2(-sz.x * 0.5, -sz.y), sz), false)
 
 
 ## Astro pequeño (Terra, Luna o Sol) para el Astra y las ayudas de Sudo.
@@ -1872,3 +2009,111 @@ class Astro extends Node2D:
 		if kind == "terra":
 			draw_circle(Vector2(-5, -3), size * 0.4, Color(0.3, 0.75, 0.35))
 		draw_circle(Vector2(-size * 0.35, -size * 0.35), size * 0.3, Color(1, 1, 1, 0.5))
+
+
+## Galaxia del ASTRA (arte de Sudo: remolino cósmico) que crece, gira y colapsa en la bola.
+class Galaxy extends Node2D:
+	var grow := 0.0
+	var collapse := 0.0
+	var t := 0.0
+
+	func _ready() -> void:
+		z_index = -3
+
+	func _process(delta: float) -> void:
+		t += delta
+		queue_redraw()
+
+	func _layer(fr: int, w: float, rot: float, a: float) -> void:
+		var tex := Spr.tex("boss_sudo_fxcosmic_%d" % fr)
+		if tex == null or a <= 0.0:
+			return
+		var sz := tex.get_size()
+		var sc := w / maxf(sz.x, 1.0)
+		draw_set_transform(Vector2.ZERO, rot, Vector2(sc, sc * 0.85))
+		draw_texture(tex, -sz * 0.5, Color(1, 1, 1, a))
+		draw_set_transform(Vector2.ZERO)
+
+	func _draw() -> void:
+		var size := 900.0 * grow * (1.0 - collapse * 0.85)
+		var a := clampf(grow * 2.0, 0.0, 1.0)
+		# anillos exteriores (cuadros 5-6), remolino (1-2) y destello del centro (3)
+		_layer(6, size * 1.25, -t * 0.4, a * 0.45)
+		_layer(5, size, t * 0.6, a * 0.6)
+		_layer(1 + int(t * 6.0) % 2, size * 0.7, t * (1.2 + collapse * 6.0), a * 0.9)
+		_layer(2, size * 0.45, -t * 1.8, a)
+		_layer(3, 120.0 + 220.0 * collapse, t * 2.0, clampf(collapse * 1.5, 0.0, 1.0))
+
+
+## Bola del ASTRA: la galaxia concentrada (arte de Sudo), con destello girando detrás.
+class AstraOrb extends Node2D:
+	var r := 46.0
+	var t := 0.0
+
+	func _ready() -> void:
+		z_index = 12
+
+	func _process(delta: float) -> void:
+		t += delta
+		queue_redraw()
+
+	func _spr(name: String, w: float, rot: float, a: float) -> void:
+		var tex := Spr.tex("boss_sudo_" + name)
+		if tex == null:
+			return
+		var sz := tex.get_size()
+		var sc := w / maxf(sz.x, 1.0)
+		draw_set_transform(Vector2.ZERO, rot, Vector2(sc, sc))
+		draw_texture(tex, -sz * 0.5, Color(1, 1, 1, a))
+		draw_set_transform(Vector2.ZERO)
+
+	func _draw() -> void:
+		_spr("fxcosmic_%d" % (4 + int(t * 8.0) % 2), r * 4.2, -t * 1.5, 0.55)
+		_spr("fxcosmic_3", r * 3.4, t * 0.8, 0.7 + 0.2 * sin(t * 12.0))
+		_spr("fxcosmic_2", r * 2.6, t * 2.5, 1.0)
+
+
+## Llamarada del SOL (ayuda de Sudo): chorro de fuego dibujado con los cuadros de fuego de Sudo,
+## que avanzan del Sol al objetivo; en la boca, el Sol escupiendo (fxsun 5-7).
+class FlareStream extends Node2D:
+	var a := Vector2.ZERO
+	var target: Node2D
+	var t := 0.0
+	var reach := 0.0
+
+	func _ready() -> void:
+		z_index = 8
+
+	func _process(delta: float) -> void:
+		t += delta
+		reach = minf(1.0, reach + delta / 0.18)
+		queue_redraw()
+
+	func _spr(name: String, at: Vector2, w: float, rot: float, col: Color = Color.WHITE) -> void:
+		var tex := Spr.tex("boss_sudo_" + name)
+		if tex == null:
+			return
+		var sz := tex.get_size()
+		var sc := w / maxf(sz.x, 1.0)
+		draw_set_transform(at, rot, Vector2(sc, sc))
+		draw_texture(tex, -sz * 0.5, col)
+		draw_set_transform(Vector2.ZERO)
+
+	func _draw() -> void:
+		if target == null or not is_instance_valid(target):
+			return
+		var la := a - global_position
+		var lb := target.global_position + Vector2(0, -80) - global_position
+		var d := lb - la
+		var n := maxi(3, int(d.length() / 34.0))
+		var ang := d.angle()
+		for i in n:
+			var s := fmod(float(i) / n + t * 2.2, 1.0)
+			if s > reach:
+				continue
+			var fr := 1 + (i + int(t * 14.0)) % 3
+			var w := 70.0 + 30.0 * sin(t * 20.0 + i)
+			_spr("fxfire_%d" % fr, la.lerp(lb, s), w, ang + PI * 0.5 + sin(i * 1.7) * 0.4)
+		_spr("fxsun_%d" % (5 + int(t * 10.0) % 3), la, 120.0, ang)
+		if reach >= 1.0:
+			_spr("fxfire_%d" % (3 + int(t * 12.0) % 2), lb, 130.0, 0.0)
