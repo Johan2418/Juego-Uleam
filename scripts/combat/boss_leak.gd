@@ -84,6 +84,17 @@ const NAMES := {
 	"cohete": "LANZACOHETES", "lengua": "LENGUA", "garra": "GARRA DEL TIRANO", "tentaculos": "TENTÁCULOS", "horda": "HORDA",
 	"filtracion": "FILTRACIÓN",
 }
+## Pose del sprite de grokbot que usa cada ataque (boss_leak_<forma>_atk_N, N = pose 4..7 de su hoja).
+const ATK_POSE := {
+	"tajo_giratorio": 1, "rayo_espada": 2, "bumeran": 3, "bombas": 0,
+	"cuchillos": 0, "viento": 1, "francotirador": 2, "anclas": 3, "trampa": 3,
+	"atadura": 0, "kunai": 1, "velo": 1, "resplandor": 2, "singularidad": 0, "fisura": 3, "carnero": 3,
+	"aguja": 0, "embestida": 1, "seda": 2, "descenso": 3, "espiritu": 0,
+	"martillo": 0, "escudo": 1, "rayo_pecho": 2, "telarana": 3,
+	"cohete": 0, "garra": 1, "lengua": 2, "tentaculos": 3, "horda": 3,
+}
+const PHASE_POSE := {"heroe": 1, "agente": 0, "campeon": 0, "aguijon": 2, "vengador": 0, "bio": 0}
+
 const PHASE_ATK := {
 	"heroe": "GIRO DEL HÉROE", "agente": "TORMENTA DE FILOS", "campeon": "CHISPA FINAL",
 	"aguijon": "TORMENTA DE SEDA", "vengador": "TORMENTA DE TRUENO", "bio": "BOMBARDEO",
@@ -181,6 +192,9 @@ func _physics_process(delta: float) -> void:
 		frozen_left -= delta
 	if _player_ok():
 		z_index = 3 if _player_feet().y < global_position.y else 1
+		var dx := _player_feet().x - global_position.x
+		if absf(dx) > 12.0 and state != "attack":
+			body.face = signf(dx)
 	if _dashing:
 		for v in _victims():
 			_victim = v
@@ -241,6 +255,7 @@ func _choose_attack() -> void:
 	state = "attack"
 	velocity = Vector2.ZERO
 	body.mood = 1
+	body.atk = int(ATK_POSE.get(pick, randi() % 4))
 	_say(str(NAMES.get(pick, pick.to_upper())), accent(), 1.0)
 	call("_atk_" + pick, _tok)
 
@@ -1028,6 +1043,7 @@ func _enter_phase(n: int) -> void:
 func _phase_attack(f: String, tok: int) -> bool:
 	Final.title(self, str(PHASE_ATK.get(f, "")), accent(), "", 1.2)
 	body.mood = 1
+	body.atk = int(PHASE_POSE.get(f, 0))
 	match f:
 		"heroe":
 			_tw(body, "arm_r", PI, 0.3)
@@ -1507,6 +1523,7 @@ func _start_final() -> void:
 	body.form = "legend"
 	body.weapon_out = false
 	body.scale_k = 1.25
+	body.pose = "roar_0"
 	_tw(body, "melt", 0.0, 0.5)
 	body.glow = 1.0
 	_tw(body, "glow", 0.0, 1.0)
@@ -1526,6 +1543,7 @@ func _start_final() -> void:
 			Epic.face(a, _core() - (a as Node2D).global_position)
 	Epic.cam_zoom(get_tree(), 1.2, 0.4)
 	Epic.cam_focus(get_tree(), global_position + Vector2(0, 60))
+	body.pose = ""
 	_say("¡CHOQUE!", Color(1, 0.4, 0.3), 1.0)
 	_rift = Fx.DimensionRift.new()
 	get_parent().add_child(_rift)
@@ -1564,6 +1582,8 @@ func _clash(i: int, tok: int) -> bool:
 	# carga el puño (cada vez más rápido)
 	_tw(fist, "glow", 1.0, 0.3)
 	_tw(body, "lean", -0.25 if i % 2 == 0 else 0.25, 0.25)
+	body.face = signf(fist.dir.x) if absf(fist.dir.x) > 0.05 else 1.0
+	body.pose = "punch_0" if i % 2 == 0 else "punch_2"
 	Epic.charge(get_parent(), fist.global_position, Color(0.85, 0.9, 1.0), 0.4, 90.0)
 	if not await _wait(0.35, tok):
 		return false
@@ -1574,6 +1594,7 @@ func _clash(i: int, tok: int) -> bool:
 	Engine.time_scale = 0.5
 	var ftw := create_tween()
 	ftw.tween_property(fist, "reach", 0.75, dur * 0.75 * 0.5).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	ftw.tween_callback(func() -> void: body.pose = "punch_1" if i % 2 == 0 else "punch_3")
 	_tweens.append(ftw)
 	q.pressed.connect(func() -> void:
 		for a in _actors:
@@ -1607,6 +1628,7 @@ func _clash(i: int, tok: int) -> bool:
 		_cine_hurt(2, _core())
 		_shake(6.0, 0.3)
 	await get_tree().create_timer(0.35).timeout
+	body.pose = ""
 	if is_instance_valid(fist):
 		var back := create_tween()
 		back.tween_property(fist, "modulate:a", 0.0, 0.2)
@@ -1618,6 +1640,7 @@ func _stardust(tok: int) -> void:
 	_tw(self, "global_position", global_position + Vector2(0, -60), 0.5)
 	_tw(body, "arm_r", PI, 0.4)
 	_tw(body, "arm_l", -PI, 0.4)
+	body.pose = "fly_0"
 	_say("¡LLUVIA DE POLVO ESTELAR!", Color(0.9, 0.95, 1.0), 1.6)
 	Final.title(self, "LLUVIA DE POLVO ESTELAR", Color(0.9, 0.95, 1.0), "", 1.5)
 	if not await _wait(0.8, tok):
@@ -1714,7 +1737,7 @@ func _sudo_rescue(tok: int, rain: Node2D, center: Vector2) -> void:
 	var d: Node = Dialogue.say(get_parent(), [
 		["SUDO", "¿Alguien pidió ayuda? Tranquilo, este escudo lo pongo yo.", "smile"],
 		["SUDO", "Pedir ayuda no es perder. Es saber cuándo no puedes solo.", "serious"],
-		["MEMORY LEAK", "...USUARIO SIN PERMISOS. PROCESO NO AUTORIZADO.", "neutral"],
+		["MEMORY LEAK", "...USUARIO SIN PERMISOS. PROCESO NO AUTORIZADO.", "angry"],
 		["SUDO", "¿Sin permisos? Escribiste mal el comando. Se escribe: sudo.", "proud"],
 		["SUDO", "Terra, Luna, Sol... ¡ASTRA!", "serious"],
 	])
@@ -1793,6 +1816,7 @@ func _sudo_rescue(tok: int, rain: Node2D, center: Vector2) -> void:
 func _finisher() -> void:
 	state = "dead"
 	body.mood = 2
+	body.pose = ""
 	_say("MEMORIA... LIBERADA...", Color(0.85, 0.9, 1.0), 1.6)
 	Epic.shards(get_parent(), _core(), Fx.M_SHINE, 30, 360.0, 6.0)
 	for i in 8:

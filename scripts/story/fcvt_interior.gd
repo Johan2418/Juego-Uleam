@@ -369,6 +369,7 @@ class Piece extends Node2D:
 ## Mancha de metal líquido junto a los racks (el jefe salió de ahí). Antes de vencerlo burbujea;
 ## después queda quieta y ofrece la revancha.
 class Stain extends Node2D:
+	const STAIN_PNG := "res://assets/sprites/bosses/leak/boss_leak_stain.png"
 	var beaten := false
 	var near := false
 	var boil := false
@@ -380,15 +381,24 @@ class Stain extends Node2D:
 
 	func _draw() -> void:
 		var w := 30.0 + (sin(t * 3.0) * 3.0 if not beaten else 0.0) + (10.0 * sin(t * 20.0) if boil else 0.0)
+		# mancha de grokbot (boss_leak_stain) si existe
+		var tex: Texture2D = load(STAIN_PNG) if ResourceLoader.exists(STAIN_PNG) else null
+		if tex:
+			var k := w / 30.0 * 0.75
+			var sz := tex.get_size()
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2(k, k * (1.0 if not boil else 0.9 + 0.1 * sin(t * 20.0))))
+			draw_texture(tex, -sz * 0.5)
+			draw_set_transform(Vector2.ZERO)
 		var pts := PackedVector2Array()
 		for i in 24:
 			var a := TAU * i / 24.0
 			pts.append(Vector2(cos(a) * (w + 4), sin(a) * 9))
-		draw_colored_polygon(pts, Color(0.08, 0.08, 0.1))
-		for i in 24:
-			pts[i] = Vector2(cos(TAU * i / 24.0) * w, sin(TAU * i / 24.0) * 7)
-		draw_colored_polygon(pts, Color(0.55, 0.58, 0.64))
-		draw_circle(Vector2(-w * 0.3, -2), 4, Color(0.95, 0.97, 1.0))
+		if tex == null:
+			draw_colored_polygon(pts, Color(0.08, 0.08, 0.1))
+			for i in 24:
+				pts[i] = Vector2(cos(TAU * i / 24.0) * w, sin(TAU * i / 24.0) * 7)
+			draw_colored_polygon(pts, Color(0.55, 0.58, 0.64))
+			draw_circle(Vector2(-w * 0.3, -2), 4, Color(0.95, 0.97, 1.0))
 		if not beaten:
 			for i in 3:
 				var k := fmod(t * 0.8 + i * 0.33, 1.0)

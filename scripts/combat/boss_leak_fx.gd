@@ -272,7 +272,11 @@ class Proj extends LHazard:
 		for i in _trail.size():
 			var p: Vector2 = _trail[i] - global_position
 			draw_circle(p, r * k * (1.0 - i / 9.0) * 0.6, Color(col, 0.18 * (1.0 - i / 9.0)))
-		if U.spr(self, "p_" + kind, Vector2.ZERO, k, _rot, Color.WHITE if not reflected else Color(1, 1, 0.6)):
+		if kind == "needle" and is_instance_valid(boss) and not reflected:
+			draw_line(Vector2.ZERO, boss.global_position + Vector2(20, -80) - global_position, Color(0.9, 0.9, 0.95, 0.6), 1.5)
+		if kind == "ram" and U.spr(self, "ram_full", Vector2(0, -10), k, 0.0, Color.WHITE if not reflected else Color(1, 1, 0.6), vel.x < 0.0):
+			return
+		if kind != "ram" and U.spr(self, "p_" + kind, Vector2.ZERO, k, _rot, Color.WHITE if not reflected else Color(1, 1, 0.6)):
 			return
 		draw_set_transform(Vector2.ZERO, _rot, Vector2(k, k))
 		var c := col
@@ -781,7 +785,7 @@ class Extinguisher extends Node2D:
 
 	func _draw() -> void:
 		var ok := ready_now()
-		if not U.spr(self, "extinguisher", Vector2(0, -34), 1.0, 0.0, Color(1, 1, 1) if ok else Color(0.6, 0.6, 0.65)):
+		if not U.spr(self, "extinguisher" if ok else "extinguisher_empty", Vector2(0, -32), 1.0, 0.0):
 			draw_rect(Rect2(-13, -58, 26, 58), Color(0.75, 0.12, 0.1) if ok else Color(0.4, 0.2, 0.2))
 			draw_rect(Rect2(-13, -58, 26, 58), M_LINE, false, 2.0)
 			draw_rect(Rect2(-9, -54, 6, 48), Color(1, 0.5, 0.45, 0.6))
@@ -824,6 +828,9 @@ class Canister extends Node2D:
 		queue_redraw()
 
 	func _draw() -> void:
+		if U.spr(self, "canister", Vector2.ZERO, 1.0, t * 14.0):
+			draw_circle(Vector2(0, 0), 10, Color(ICE, 0.25))
+			return
 		draw_set_transform(Vector2.ZERO, t * 14.0)
 		draw_rect(Rect2(-6, -10, 12, 20), Color(0.85, 0.9, 0.95))
 		draw_rect(Rect2(-6, -10, 12, 20), M_LINE, false, 1.5)
@@ -919,6 +926,8 @@ class Droplet extends Node2D:
 		global_position += to.normalized() * SPEED * delta
 
 	func _draw() -> void:
+		if U.spr(self, "drop", Vector2(0, -6), 1.0 + sin(t * 10.0) * 0.12):
+			return
 		var w := 9.0 + sin(t * 10.0) * 2.0
 		U.ell(self, Vector2.ZERO, Vector2(w + 3, 5), M_LINE)
 		U.ell(self, Vector2(0, -1), Vector2(w, 4), M_MID)
@@ -945,6 +954,11 @@ class Body extends Node2D:
 	var weapon_out := true
 	var t := 0.0
 	var scale_k := 1.0
+	var atk := 0             ## pose de ataque del sprite (atk_0..3, ver ATK_POSE en boss_leak.gd)
+	var pose := ""           ## pose forzada del sprite ("punch_1", "roar_0"...); "" = automática
+	var face := 1.0          ## 1 mira a la derecha, -1 a la izquierda (voltea las poses de ataque)
+	var _prev_melt := 0.0
+	var _rising := false
 
 	func _process(delta: float) -> void:
 		t += delta
@@ -960,8 +974,8 @@ class Body extends Node2D:
 		var a := 1.0 - 0.85 * invisible
 		var tint := Color(1, 1, 1, a)
 		var fz := frozen
-		# sprite de grokbot si existe: boss_leak_<forma>_<pose>
-		if melt < 0.5 and U.spr(self, "%s_%s" % [form, ("walk_%d" % (int(t * 6.0) % 2)) if walk > 0.2 else "idle_0"], Vector2(0, -100), scale_k, 0.0, Color(1, 1, 1, a).lerp(ICE, fz * 0.6)):
+		# sprite de grokbot si existe: boss_leak_<forma>_<pose> (pies abajo al centro)
+		if _draw_sprite(Color(1, 1, 1, a).lerp(Color(ICE, a), fz * 0.6)):
 			_overlays(a)
 			return
 		var stand := 1.0 - melt
@@ -1007,6 +1021,44 @@ class Body extends Node2D:
 		_accessory_head(hc, a)
 		draw_set_transform(Vector2.ZERO)
 		_overlays(a)
+
+	## Elige la pose del sprite: derretirse/subir (hoja base), dolor, ataque, caminar o quieto.
+	func _sprite_name() -> String:
+		if melt > 0.12:
+			if melt < _prev_melt - 0.002:
+				_rising = true
+			elif melt > _prev_melt + 0.002:
+				_rising = false
+			_prev_melt = melt
+			if melt > 0.7:
+				return "base_melt_1"
+			return "base_rise_0" if _rising else "base_melt_0"
+		_prev_melt = melt
+		if pose != "":
+			return "%s_%s" % [form, pose]
+		if mood == 2:
+			return "%s_hurt_0" % form
+		if mood == 1:
+			return "%s_atk_%d" % [form, atk]
+		if walk > 0.2:
+			return "%s_walk_%d" % [form, int(t * 6.0) % 2]
+		return "%s_idle_0" % form
+
+	func _draw_sprite(col: Color) -> bool:
+		var n := _sprite_name()
+		var tex: Texture2D = Spr.tex("boss_leak_" + n)
+		if tex == null:
+			tex = Spr.tex("boss_leak_%s_idle_0" % form)
+			if tex == null:
+				return false
+		var sz := tex.get_size()
+		# las poses quietas y de caminar miran al frente; las de ataque se voltean hacia el objetivo
+		var flip := face < 0.0 and (mood == 1 or pose.begins_with("punch")) and not n.begins_with("base_melt")
+		var bob := sin(t * 2.2) * 1.0 if walk < 0.2 and mood == 0 else 0.0
+		draw_set_transform(Vector2(0, 6 + bob), 0.0, Vector2(-scale_k if flip else scale_k, scale_k))
+		draw_texture(tex, Vector2(-sz.x * 0.5, -sz.y), col)
+		draw_set_transform(Vector2.ZERO)
+		return true
 
 	func _arm(sh: Vector2, rot: float, tint: Color, fz: float, right: bool) -> void:
 		var dir := Vector2(0, 1).rotated(-rot)
@@ -1303,6 +1355,10 @@ class Fist extends Node2D:
 		var tip := dir * (20.0 + 90.0 * reach)
 		var n := dir.orthogonal()
 		U.metal(self, PackedVector2Array([n * 12.0, tip + n * 16.0, tip - n * 16.0, -n * 12.0]))
+		if U.spr(self, "fist", tip + dir * 10.0, 1.2, dir.angle(), Color.WHITE, false):
+			if glow > 0.0:
+				draw_circle(tip + dir * 18.0, 40 + 20 * glow, Color(0.85, 0.9, 1.0, 0.35 * glow))
+			return
 		var c := tip + dir * 18.0
 		draw_circle(c, 28, M_LINE)
 		draw_circle(c, 26, M_MID)

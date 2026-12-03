@@ -22,6 +22,7 @@ const FLOOR_FRAC := {
 	"sudo": [0.072, 0.306, 0.928, 0.914],
 	## La versión caos de SUDO tiene el escenario más abajo: su piso se mide aparte ("<boss>_caos").
 	"sudo_caos": [0.072, 0.445, 0.928, 0.913],
+	"leak": [0.072, 0.19, 0.927, 0.91],
 }
 
 ## Ambiente de cada boss:
