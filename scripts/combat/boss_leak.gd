@@ -270,6 +270,7 @@ func _end_attack(tok: int) -> void:
 		return
 	state = "idle"
 	body.mood = 0
+	body.recover(0.4)
 	_rest()
 	_cd = PAUSE[phase - 1]
 

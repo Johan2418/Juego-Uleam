@@ -1169,6 +1169,8 @@ class Body extends Node2D:
 	var _wind := 0.0               ## > 0: se está preparando (tiempo que le queda)
 	var _wind_d := 0.3
 	var _since_act := 9.0          ## tiempo desde el último lanzamiento
+	var _snap := false             ## el próximo cambio de cuadro es seco (sin fundido): el golpe se ve de golpe
+	var _recover := 0.0
 
 	## Suelta un golpe/lanzamiento: pose de ataque con estocada durante `d` s.
 	func act(d: float = 0.3) -> void:
@@ -1176,6 +1178,7 @@ class Body extends Node2D:
 		_act_d = maxf(d, 0.12)
 		_wind = 0.0
 		_since_act = 0.0
+		_snap = true
 		_pop = 1.0
 		_pose_t = 0.0
 		var tex := Spr.tex("boss_leak_" + _cur) if _cur != "" else null
@@ -1194,12 +1197,17 @@ class Body extends Node2D:
 		if _wind > 0.0:
 			return "wind"
 		if _act > 0.0:
-			return "act" if _act > _act_d * 0.45 or _act > 0.5 else "follow"
-		if _since_act < 0.22:
+			# el cuadro de SOLTAR se sostiene al menos 0.2 s para que se vea el brazo extendido
+			return "act" if (_act_d - _act) < maxf(0.2, _act_d * 0.55) or _act > 0.5 else "follow"
+		if _since_act < 0.4:
 			return "follow"
-		if maxf(arm_r, arm_l) > 1.3:
-			return "wind"
+		if _since_act < 1.1 or maxf(arm_r, arm_l) > 1.3:
+			return "wind"          # se vuelve a preparar para el siguiente lanzamiento
 		return "ready"
+
+	## Al terminar el ataque: unos instantes en guardia antes de volver a respirar.
+	func recover(d: float = 0.4) -> void:
+		_recover = d
 
 	func _process(delta: float) -> void:
 		t += delta
@@ -1207,6 +1215,7 @@ class Body extends Node2D:
 		_act = maxf(0.0, _act - delta)
 		_wind = maxf(0.0, _wind - delta)
 		_since_act += delta
+		_recover = maxf(0.0, _recover - delta)
 		if mood != 1:
 			_act = 0.0
 			_wind = 0.0
@@ -1321,6 +1330,8 @@ class Body extends Node2D:
 			return "%s_%s" % [form, pose]
 		if mood == 2:
 			return "%s_hurt_0" % form
+		if mood == 0 and _recover > 0.0 and atk_name != "" and Spr.tex("boss_leak_%s_%s_3" % [form, atk_name]) != null:
+			return "%s_%s_3" % [form, atk_name]
 		if mood == 1:
 			var ph := atk_phase()
 			# animación propia del ataque (hoja de grokbot): 0 preparar, 1 soltar, 2 seguir, 3 guardia
@@ -1361,6 +1372,9 @@ class Body extends Node2D:
 			var same_group := _cur.rstrip("0123456789") == n.rstrip("0123456789")
 			_old_tex = Spr.tex("boss_leak_" + _cur) if _cur != "" else null
 			_blend = 0.35 if same_group else 0.0
+			if _snap:
+				_blend = 1.0
+				_snap = false
 			if not same_group:
 				_pop = 1.0
 				_pose_t = 0.0
