@@ -240,7 +240,7 @@ class Proj extends LHazard:
 			if is_instance_valid(boss) and global_position.distance_to(boss_core()) < 60.0:
 				if boss.has_method("take_hit"):
 					boss.call("take_hit", 3, global_position)
-				Epic.burst(get_parent(), global_position, Color(1, 1, 0.8), 16, 320.0)
+				LFx.burst(get_parent(), global_position, Color(1, 1, 0.8), 16, 320.0)
 				queue_free()
 				return
 		elif touch_any(r + 10.0 * k):
@@ -283,7 +283,7 @@ class Proj extends LHazard:
 		GameFeel.parry_burst(get_parent(), global_position, 30.0)
 
 	func _spark() -> void:
-		Epic.burst(get_parent(), global_position, M_SHINE, 8, 200.0)
+		LFx.burst(get_parent(), global_position, M_SHINE, 8, 200.0)
 
 	func _boom() -> void:
 		var z := Zone.new()
@@ -464,26 +464,26 @@ class Zone extends LHazard:
 			return
 		match style:
 			"boom", "bomb":
-				Epic.burst(par, global_position, Color(1, 0.7, 0.3), 22, 380.0)
-				Epic.ring(par, global_position, Color(1, 0.8, 0.4), r * 1.4, 0.4, 8.0)
+				LFx.burst(par, global_position, Color(1, 0.7, 0.3), 22, 380.0)
+				LFx.ring(par, global_position, Color(1, 0.8, 0.4), r * 1.4, 0.4, 8.0)
 				Epic.scorch(par, global_position, Color(1, 0.5, 0.2), r * 0.7, 2.0)
 				Epic.cam_punch(get_tree(), 0.03, 0.15)
 			"slam", "shriek":
-				Epic.ring(par, global_position, M_SHINE, r * 1.3, 0.45, 10.0)
+				LFx.ring(par, global_position, M_SHINE, r * 1.3, 0.45, 10.0)
 				GameFeel.dust(par, global_position, 10, Vector2.ZERO, 6.0, Vector2(r * 0.6, 8))
 				Epic.cam_punch(get_tree(), 0.04, 0.18)
 			"bolt":
-				Epic.burst(par, global_position, Color(0.7, 0.85, 1.0), 16, 340.0)
+				LFx.burst(par, global_position, Color(0.7, 0.85, 1.0), 16, 340.0)
 				Epic.scorch(par, global_position, Color(0.5, 0.7, 1.0), r * 0.6, 1.6)
 			"tentacle", "spike", "claw":
-				Epic.shards(par, global_position, M_LIGHT, 8, 260.0, 5.0)
+				LFx.shards(par, global_position, M_LIGHT, 8, 260.0, 5.0)
 			"forge":
-				Epic.burst(par, global_position, Color(1, 0.55, 0.15), 14, 300.0)
+				LFx.burst(par, global_position, Color(1, 0.55, 0.15), 14, 300.0)
 				Epic.scorch(par, global_position, Color(1, 0.45, 0.1), r * 0.7, 1.6)
 			"snap":
-				Epic.burst(par, global_position, Color(0.75, 0.65, 0.5), 14, 120.0, 0.0, 1.2)
+				LFx.burst(par, global_position, Color(0.75, 0.65, 0.5), 14, 120.0, 0.0, 1.2)
 			_:
-				Epic.burst(par, global_position, M_SHINE, 12, 260.0)
+				LFx.burst(par, global_position, M_SHINE, 12, 260.0)
 
 	func _draw() -> void:
 		var k := clampf(t / maxf(0.01, warn), 0.0, 1.0)
@@ -498,11 +498,11 @@ class Zone extends LHazard:
 				"line":
 					var steps := maxi(1, int(to.length() / maxf(24.0, width)))
 					for i in steps + 1:
-						U.fx(self, "warn", wf, to * (float(i) / steps), width * 1.6, 0.0, Color(col, 0.85))
+						U.fx(self, "warn", wf, to * (float(i) / steps), width * 1.6, 0.0, Color(1, 1, 1, 0.75))
 				"ring":
-					U.fx(self, "warn", wf, Vector2.ZERO, r * 2.0, 0.0, Color(col, 0.9))
+					U.fx(self, "warn", wf, Vector2.ZERO, r * 2.0, 0.0, Color(1, 1, 1, 0.8))
 				_:
-					U.fx(self, "warn", wf, Vector2.ZERO, r * 2.0 * (0.4 + 0.6 * k), 0.0, Color(col, 0.9))
+					U.fx(self, "warn", wf, Vector2.ZERO, r * 2.0 * (0.4 + 0.6 * k), 0.0, Color(1, 1, 1, 0.8))
 			return
 		if t < warn:
 			match shape:
@@ -539,6 +539,14 @@ class Zone extends LHazard:
 			return
 		if shape == "circle" and not _fx_for().is_empty() and U.has_fx(_fx_for()[0]):
 			return
+		# el resto (anillos, líneas y círculos sin hoja propia) también con arte de grokbot
+		if style not in ["tongue", "tentacle", "spike", "forge", "bolt"]:
+			if shape == "ring" and U.fx(self, "slam", int(ka * 8.0), Vector2.ZERO, r * 2.3, 0.0, Color(1, 1, 1, fade)):
+				return
+			if shape == "line" and U.fx_beam(self, 4 + int(t * 20.0) % 4, to, width * 1.2, Color(1, 1, 1, fade)):
+				return
+			if shape == "circle" and U.fx(self, "splash", int(ka * 8.0), Vector2.ZERO, r * 2.2, 0.0, Color(1, 1, 1, fade)):
+				return
 		match style:
 			"bolt":
 				U.zig(self, Vector2(0, -620), Vector2.ZERO, Color(0.75, 0.88, 1.0, fade), 7.0, _seed + int(t * 30.0))
@@ -797,7 +805,7 @@ class Zombie extends Node2D:
 			return
 		_dead = true
 		remove_from_group("enemies")
-		Epic.shards(get_parent(), global_position + Vector2(0, -20), M_LIGHT, 8, 220.0, 4.0)
+		LFx.shards(get_parent(), global_position + Vector2(0, -20), M_LIGHT, 8, 220.0, 4.0)
 		var tw := create_tween()
 		tw.tween_property(self, "scale", Vector2(1.6, 0.1), 0.3)
 		tw.tween_callback(queue_free)
@@ -882,7 +890,7 @@ class Extinguisher extends Node2D:
 		c.from = global_position + Vector2(0, -50)
 		c.to = target
 		get_parent().add_child(c)
-		Epic.burst(get_parent(), global_position + Vector2(0, -50), ICE, 18, 260.0)
+		LFx.burst(get_parent(), global_position + Vector2(0, -50), ICE, 18, 260.0)
 		GameFeel.dust(get_parent(), global_position, 6, Vector2.ZERO, 5.0, Vector2(20, 5))
 
 	func _process(delta: float) -> void:
@@ -958,8 +966,8 @@ class FrostCloud extends Node2D:
 		z_index = 9
 		if U.has_fx("frost"):
 			return
-		Epic.ring(get_parent(), global_position, ICE, r * 1.3, 0.45, 10.0)
-		Epic.burst(get_parent(), global_position, Color(0.85, 0.95, 1.0), 30, 300.0, 0.3, 0.8)
+		LFx.ring(get_parent(), global_position, ICE, r * 1.3, 0.45, 10.0)
+		LFx.burst(get_parent(), global_position, Color(0.85, 0.95, 1.0), 30, 300.0, 0.3, 0.8)
 
 	func _process(delta: float) -> void:
 		t += delta
@@ -1011,7 +1019,7 @@ class Droplet extends Node2D:
 		FxAnim.play(get_parent(), "splash", global_position, 50.0, 0.4)
 		if by_player:
 			if not U.has_fx("splash"):
-				Epic.burst(get_parent(), global_position, M_SHINE, 8, 160.0)
+				LFx.burst(get_parent(), global_position, M_SHINE, 8, 160.0)
 			Epic.word(get_parent(), global_position + Vector2(0, -20), "LIBERADA", Color(0.7, 1.0, 0.8), 14, 0.6)
 		queue_free()
 
@@ -1046,6 +1054,33 @@ class Droplet extends Node2D:
 		U.ell(self, Vector2.ZERO, Vector2(w + 3, 5), M_LINE)
 		U.ell(self, Vector2(0, -1), Vector2(w, 4), M_MID)
 		U.ell(self, Vector2(-2, -2), Vector2(w * 0.4, 1.6), M_SHINE)
+
+
+# ====================================================================================
+# Reemplazos de los efectos genéricos (Epic.ring/burst/shards) por los de grokbot
+# ====================================================================================
+
+class LFx extends RefCounted:
+	## Onda: el golpe al piso de grokbot (sin escombros grandes: cuadros 0-3). Verde = Sudo (se deja el genérico).
+	static func ring(parent: Node, at: Vector2, col: Color, max_r: float = 220.0, life: float = 0.5, width: float = 10.0) -> void:
+		if col.g > col.r + 0.25 or FxAnim.play(parent, "slam", at, max_r * 1.1, life + 0.15, false, 3, Vector2i(0, 3)) == null:
+			Epic.ring(parent, at, col, max_r, life, width)
+
+	## Chispas: explosión (colores cálidos), escarcha (hielo) o salpicadura de metal.
+	static func burst(parent: Node, at: Vector2, col: Color, count: int = 18, speed: float = 320.0, up_bias: float = 0.6, life: float = 0.7) -> void:
+		var sheet := "splash"
+		if col.r > col.b + 0.25:
+			sheet = "boom"
+		elif col.b > col.r + 0.12 and col.g > 0.8:
+			sheet = "frost"
+		if col.g > col.r + 0.25 or FxAnim.play(parent, sheet, at, clampf(speed * 0.4 + count * 2.0, 60.0, 220.0), life, false, 8) == null:
+			Epic.burst(parent, at, col, count, speed, up_bias, life)
+
+	static func shards(parent: Node, at: Vector2, col: Color, count: int = 10, speed: float = 380.0, size: float = 7.0) -> void:
+		var ice := col.b > col.r + 0.1
+		var f := FxAnim.play(parent, "frost" if ice else "splash", at, clampf(speed * 0.45, 80.0, 260.0), 0.5, false, 8, Vector2i(5, 7) if ice else Vector2i(1, 6))
+		if f == null:
+			Epic.shards(parent, at, col, count, speed, size)
 
 
 # ====================================================================================
@@ -1465,7 +1500,13 @@ class Body extends Node2D:
 				var p := Vector2(-24 + i * 10, -20 - (i * 37 % 120))
 				draw_colored_polygon(PackedVector2Array([p, p + Vector2(6, -12), p + Vector2(12, 0)]), Color(0.9, 0.97, 1.0, 0.8 * frozen))
 			U.text(self, Vector2(-60, -170), "CONGELADO", 13, Color(ICE, frozen), 120, HORIZONTAL_ALIGNMENT_CENTER)
-		if shield_up > 0.0:
+		if shield_up > 0.0 and U.has_fx("clash"):
+			# domo de gemas: el orbe de carga girando y estrellas de grokbot alrededor
+			U.fx(self, "beam", 3, Vector2(0, -80), 180.0, t * 2.0, Color(1, 1, 1, 0.35 * shield_up))
+			for i in 6:
+				var an3 := t * 2.0 + TAU * i / 6.0
+				U.fx(self, "clash", 4 + (i + int(t * 10.0)) % 4, Vector2(0, -80) + Vector2(cos(an3) * 70.0, sin(an3) * 100.0), 34.0, 0.0, Color(1, 1, 1, shield_up))
+		elif shield_up > 0.0:
 			U.ell(self, Vector2(0, -80), Vector2(70, 100), Color(0.75, 0.95, 1.0, 0.15 * shield_up))
 			U.ell_line(self, Vector2(0, -80), Vector2(70, 100), Color(0.9, 1.0, 1.0, 0.8 * shield_up), 3.0)
 			for i in 6:
@@ -1706,7 +1747,7 @@ class StarRain extends Node2D:
 			e[0] = (e[0] as Vector2) + (e[1] as Vector2) * delta
 			if (e[0] as Vector2).distance_to(target) < 50.0 or (e[0] as Vector2).y > target.y + 60.0:
 				if blocked and randf() < 0.4:
-					Epic.burst(get_parent(), e[0], Color(0.9, 0.95, 1.0), 3, 200.0, 0.8, 0.3)
+					LFx.burst(get_parent(), e[0], Color(0.9, 0.95, 1.0), 3, 200.0, 0.8, 0.3)
 				_p.remove_at(i)
 				continue
 			i += 1

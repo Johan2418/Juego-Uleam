@@ -458,7 +458,7 @@ func _dash_to(dest: Vector2, time: float, tok: int, dmg: int = 2) -> bool:
 	for i in ghosts:
 		if tok != _tok:
 			break
-		Epic.burst(get_parent(), global_position + Vector2(0, -60), Color(accent(), 0.6), 2, 80.0, 0.2, 0.3)
+		Fx.LFx.burst(get_parent(), global_position + Vector2(0, -60), Color(accent(), 0.6), 2, 80.0, 0.2, 0.3)
 		await get_tree().create_timer(0.05).timeout
 	_dashing = false
 	return tok == _tok
@@ -503,7 +503,7 @@ func _atk_tajo_giratorio(tok: int) -> void:
 	for i in 6:
 		body.arm_r = -PI * 0.6 + i * TAU / 6.0
 		await get_tree().create_timer(0.05).timeout
-	Epic.ring(get_parent(), global_position, accent(), 220.0, 0.4, 10.0)
+	Fx.LFx.ring(get_parent(), global_position, accent(), 220.0, 0.4, 10.0)
 	if await _wait(0.4, tok):
 		_end_attack(tok)
 
@@ -604,7 +604,7 @@ func _atk_anclas(tok: int) -> void:
 	var a := _clamp_arena(Vector2(arena_rect.position.x + 200.0, randf_range(arena_rect.position.y + 260.0, arena_rect.end.y - 140.0)))
 	var b := _clamp_arena(Vector2(arena_rect.end.x - 200.0, randf_range(arena_rect.position.y + 260.0, arena_rect.end.y - 140.0)))
 	for at in [a, b]:
-		Epic.ring(get_parent(), at, Color(0.5, 0.9, 1.0), 60.0, 0.6, 4.0)
+		Fx.LFx.ring(get_parent(), at, Color(0.5, 0.9, 1.0), 60.0, 0.6, 4.0)
 	for at in [a, b]:
 		if not await _flow_to(at, 0.35, tok):
 			return
@@ -688,7 +688,7 @@ func _atk_resplandor(tok: int) -> void:
 		for i in 10:
 			var a := TAU * i / 10.0 + ring_i * 0.31
 			_proj("star", _core(), Vector2.RIGHT.rotated(a) * 290.0, {"dmg": 1, "r": 12.0, "life": 3.0})
-		Epic.ring(get_parent(), _core(), Color(0.8, 1.0, 1.0), 200.0, 0.4, 6.0)
+		Fx.LFx.ring(get_parent(), _core(), Color(0.8, 1.0, 1.0), 200.0, 0.4, 6.0)
 	if not await _wait(0.6, tok):
 		return
 	_shield = false
@@ -824,7 +824,7 @@ func _atk_espiritu(tok: int) -> void:
 		if not await _wait(0.3, tok):
 			return
 		_proj("spirit", _hand_r(), _aim(_hand_r()) * 520.0, {"dmg": 2, "r": 15.0, "life": 2.5})
-		Epic.burst(get_parent(), _hand_r(), Color(0.9, 0.9, 1.0), 8, 160.0)
+		Fx.LFx.burst(get_parent(), _hand_r(), Color(0.9, 0.9, 1.0), 8, 160.0)
 		if not await _wait(0.4, tok):
 			return
 	_end_attack(tok)
@@ -956,7 +956,7 @@ func _atk_horda(tok: int) -> void:
 		z.arena = arena_rect
 		get_parent().add_child(z)
 		z.global_position = _clamp_arena(global_position + Vector2(-120 + i * 120, 90 + (i % 2) * 40))
-		Epic.burst(get_parent(), z.global_position, Fx.M_LIGHT, 10, 160.0)
+		Fx.LFx.burst(get_parent(), z.global_position, Fx.M_LIGHT, 10, 160.0)
 	if await _wait(0.7, tok):
 		_end_attack(tok)
 
@@ -1011,8 +1011,8 @@ func _morph(new_form: String, tok: int) -> bool:
 	body.glow = 1.0
 	_tw(body, "glow", 0.0, 0.9)
 	Epic.flash(get_parent(), Color(1, 1, 1), 0.35, 0.35)
-	Epic.ring(get_parent(), _core() + Vector2(0, 80), accent(), 300.0, 0.6, 12.0)
-	Epic.burst(get_parent(), _core(), accent().lightened(0.4), 30, 420.0)
+	Fx.LFx.ring(get_parent(), _core() + Vector2(0, 80), accent(), 300.0, 0.6, 12.0)
+	Fx.LFx.burst(get_parent(), _core(), accent().lightened(0.4), 30, 420.0)
 	Epic.word(get_parent(), _core() + Vector2(0, -110), str(FORM_NAMES.get(new_form, "")), accent().lightened(0.3), 30, 1.2)
 	_shake(6.0, 0.4)
 	return await _wait(0.6, tok)
@@ -1165,7 +1165,7 @@ func try_freeze() -> bool:
 	_tw(body, "frozen", 1.0, 0.2)
 	_say("...T-TEMPERATURA CRÍTICA", Fx.ICE, 1.4)
 	Epic.word(get_parent(), _core() + Vector2(0, -90), "¡CONGELADO!", Fx.ICE, 34)
-	Epic.burst(get_parent(), _core(), Fx.ICE, 24, 300.0)
+	Fx.LFx.burst(get_parent(), _core(), Fx.ICE, 24, 300.0)
 	_shake(4.0, 0.25)
 	stunned.emit()
 	_thaw_later(tok)
@@ -1178,7 +1178,7 @@ func _thaw_later(tok: int) -> void:
 	# se descongela solo
 	tank_open = false
 	_tw(body, "frozen", 0.0, 0.4)
-	Epic.shards(get_parent(), _core(), Fx.ICE, 10, 220.0, 5.0)
+	Fx.LFx.shards(get_parent(), _core(), Fx.ICE, 10, 220.0, 5.0)
 	if not await _wait(0.4, tok):
 		return
 	state = "idle"
@@ -1194,8 +1194,8 @@ func _shatter() -> void:
 	frozen_left = 0.0
 	Fx.FxAnim.play(get_parent(), "frost", _core(), 260.0, 0.35, false, 10, Vector2i(6, 7))
 	Fx.FxAnim.play(get_parent(), "splash", global_position, 200.0, 0.6, false, 9)
-	Epic.shards(get_parent(), _core(), Fx.ICE, 30, 480.0, 8.0)
-	Epic.shards(get_parent(), _core(), Fx.M_LIGHT, 24, 420.0, 6.0)
+	Fx.LFx.shards(get_parent(), _core(), Fx.ICE, 30, 480.0, 8.0)
+	Fx.LFx.shards(get_parent(), _core(), Fx.M_LIGHT, 24, 420.0, 6.0)
 	Epic.flash(get_parent(), Color(0.85, 0.95, 1.0), 0.35, 0.35)
 	Epic.word(get_parent(), _core() + Vector2(0, -80), "¡AÑICOS!", Color(0.85, 0.95, 1.0), 44)
 	Epic.cam_punch(get_tree(), 0.06, 0.3)
@@ -1277,7 +1277,7 @@ func take_hit(amount: int, from: Vector2) -> void:
 	get_parent().add_child(num)
 	num.global_position = _core() + toward * 40.0 + Vector2(0, -40)
 	# salpica metal
-	Epic.burst(get_parent(), _core() + toward * 30.0, Fx.M_LIGHT, 4 + dmg, 200.0, 0.4, 0.4)
+	Fx.LFx.burst(get_parent(), _core() + toward * 30.0, Fx.M_LIGHT, 4 + dmg, 200.0, 0.4, 0.4)
 	if hp <= 0:
 		_die()
 		return
@@ -1532,7 +1532,7 @@ func _start_final() -> void:
 	body.glow = 1.0
 	_tw(body, "glow", 0.0, 1.0)
 	Epic.flash(get_parent(), Color.WHITE, 0.4, 0.4)
-	Epic.ring(get_parent(), global_position, Color(0.85, 0.9, 1.0), 420.0, 0.7, 14.0)
+	Fx.LFx.ring(get_parent(), global_position, Color(0.85, 0.9, 1.0), 420.0, 0.7, 14.0)
 	_shake(10.0, 0.8)
 	Final.title(self, "SIN LÍMITE DE MEMORIA", Color(0.85, 0.9, 1.0), "copió el poder más grande que encontró", 1.8)
 	if not await _wait(1.4, tok):
@@ -1615,8 +1615,8 @@ func _clash(i: int, tok: int) -> bool:
 		get_parent().add_child(cf)
 		cf.global_position = mid
 		Epic.flash(get_parent(), Color.WHITE, 0.45, 0.3)
-		Epic.ring(get_parent(), mid, Color(0.85, 0.9, 1.0), 380.0 + i * 60.0, 0.5, 12.0)
-		Epic.ring(get_parent(), mid, Color(0.5, 0.8, 1.0), 260.0, 0.4, 6.0)
+		Fx.LFx.ring(get_parent(), mid, Color(0.85, 0.9, 1.0), 380.0 + i * 60.0, 0.5, 12.0)
+		Fx.LFx.ring(get_parent(), mid, Color(0.5, 0.8, 1.0), 260.0, 0.4, 6.0)
 		Epic.speed_lines(get_parent(), 0.4, Color(1, 1, 1, 0.55))
 		Epic.word(get_parent(), mid + Vector2(0, -60), "¡CHOQUE!", Color(1, 1, 0.8), 38 + i * 4)
 		Epic.cam_punch(get_tree(), 0.06 + i * 0.01, 0.3)
@@ -1726,7 +1726,7 @@ func _sudo_rescue(tok: int, rain: Node2D, center: Vector2) -> void:
 	_ally.global_position = spot
 	_ally.set("pose", "halt")
 	Epic.flash(get_parent(), Color(0.6, 1.0, 0.75), 0.35, 0.3)
-	Epic.ring(get_parent(), spot, Color(0.45, 1.0, 0.65), 300.0, 0.5, 10.0)
+	Fx.LFx.ring(get_parent(), spot, Color(0.45, 1.0, 0.65), 300.0, 0.5, 10.0)
 	var shield := Fx.SudoShield.new()
 	get_parent().add_child(shield)
 	shield.global_position = center
@@ -1822,7 +1822,7 @@ func _finisher() -> void:
 	body.mood = 2
 	body.pose = ""
 	_say("MEMORIA... LIBERADA...", Color(0.85, 0.9, 1.0), 1.6)
-	Epic.shards(get_parent(), _core(), Fx.M_SHINE, 30, 360.0, 6.0)
+	Fx.LFx.shards(get_parent(), _core(), Fx.M_SHINE, 30, 360.0, 6.0)
 	for i in 8:
 		var dp := Fx.Droplet.new()
 		dp.boss = null
