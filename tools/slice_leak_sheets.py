@@ -216,6 +216,79 @@ def slice_portraits() -> None:
     print("retratos listos")
 
 
+# Ronda 3: animación de cada ataque (4 cuadros por ataque: preparar, soltar, seguir, guardia).
+# Hoja boss_leak_<forma>_atk_<a>[_<b>].png: fila 1 = a, fila 2 = b. Escala: la guardia (cuadro 4) mide
+# lo mismo que el idle_0 ya recortado de esa forma (misma escala para toda la hoja).
+ATK_FORMS = ["heroe", "agente", "campeon", "aguijon", "vengador", "bio"]
+SUDO_OUT = ROOT / "assets" / "sprites" / "bosses" / "sudo"
+
+
+def _atk_names(form: str, stem: str) -> list[str]:
+    rest = stem[len(f"boss_leak_{form}_atk_"):]
+    known = ["tajo_giratorio", "rayo_espada", "rayo_pecho", "bumeran", "bombas", "fase"]
+    names = []
+    while rest:
+        for k in known:
+            if rest.startswith(k):
+                names.append(k)
+                rest = rest[len(k):].lstrip("_")
+                break
+        else:
+            part, _, rest = rest.partition("_")
+            names.append(part)
+    return names
+
+
+def slice_atk() -> None:
+    for form in ATK_FORMS:
+        idle = OUT / f"boss_leak_{form}_idle_0.png"
+        target = Image.open(idle).getbbox() if idle.exists() else None
+        target_h = (target[3] - target[1]) if target else STAND_H
+        for path in sorted(SRC.glob(f"boss_leak_{form}_atk_*.png")):
+            names = _atk_names(form, path.stem)
+            rows = len(names)
+            rgb = np.asarray(Image.open(path).convert("RGB"))
+            fg = ~S.bg_mask(rgb)
+            masks = S.cells(fg, 4, rows, 400)
+            guards = [masks[r * 4 + 3] for r in range(rows) if masks[r * 4 + 3].any()]
+            hs = sorted(S.main_box(m)[3] - S.main_box(m)[1] for m in guards)
+            k = target_h / float(hs[len(hs) // 2])
+            for r, name in enumerate(names):
+                for i in range(4):
+                    m = masks[r * 4 + i]
+                    if not m.any():
+                        print("  vacía", path.name, r, i)
+                        continue
+                    box = S.main_box(m)
+                    fx = S.feet_x(m, box)
+                    img = S.clean_halo(S.shrink(rgb, m, box, k))
+                    h, w = img.shape[:2]
+                    ax = (fx - box[0]) * k
+                    half = int(np.ceil(max(ax, w - ax))) + 1
+                    canvas = np.zeros((h, half * 2, 4), dtype=np.uint8)
+                    ox = int(round(half - ax))
+                    canvas[:, ox:ox + w] = img
+                    Image.fromarray(canvas, "RGBA").save(OUT / f"boss_leak_{form}_{name}_{i}.png")
+            print(f"{path.name}: {names} factor {k:.3f}")
+    # cúpula del escudo de Sudo (fondo magenta, 8 cuadros, misma escala)
+    path = SRC / "boss_sudo_fx_shield8.png"
+    if path.exists():
+        rgb = np.asarray(Image.open(path).convert("RGB"))
+        fg = ~S.bg_mask(rgb)
+        masks = S.cells(fg, 4, 2, 12)
+        boxes = [S.main_box(m) if m.any() else None for m in masks]
+        k = FX_SIZE / max(max(b[2] - b[0], b[3] - b[1]) for b in boxes if b)
+        for i, b in enumerate(boxes):
+            if b is None:
+                continue
+            img = S.shrink(rgb, masks[i], b, k, True)
+            # todos los cuadros con el mismo ancho y base abajo (el anillo del piso no salta)
+            h, w = img.shape[:2]
+            W = int(np.ceil((b[2] - b[0]) * k)) if False else None
+            Image.fromarray(img, "RGBA").save(SUDO_OUT / f"boss_sudo_fxshield_{i}.png")
+        print("boss_sudo_fx_shield8: listo")
+
+
 def copy_arenas() -> None:
     for n in ("arena_leak.png", "arena_leak_caos.png"):
         if (ARENA_SRC / n).exists():
@@ -224,6 +297,9 @@ def copy_arenas() -> None:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["atk"]:
+        slice_atk()
+        sys.exit(0)
     OUT.mkdir(parents=True, exist_ok=True)
     PORTRAIT_OUT.mkdir(parents=True, exist_ok=True)
     slice_poses()
@@ -232,3 +308,4 @@ if __name__ == "__main__":
     copy_arenas()
     slice_moves()
     slice_fx()
+    slice_atk()
