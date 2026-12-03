@@ -1,0 +1,1495 @@
+extends RefCounted
+## Piezas de MEMORY LEAK (boss_leak.gd): el cuerpo de metal líquido, sus armas copiadas, los peligros
+## de las 6 formas, el extintor de CO2 (congelar), las gotas que se escapan y las piezas del final
+## (choque de puños que rompe la dimensión, lluvia de polvo estelar, Sudo que viene a ayudar).
+## Todo se dibuja por código (provisional) hasta que lleguen las hojas de grokbot (GROKBOT_BOSS_LEAK.md):
+## si existe el PNG "boss_leak_<nombre>" en assets/sprites/bosses/leak/, se usa ese.
+## Sin class_name: cargar con preload("res://scripts/combat/boss_leak_fx.gd").
+
+const GameFeel := preload("res://scripts/combat/game_feel.gd")
+const BossFx := preload("res://scripts/combat/boss_fx.gd")
+const Spr := preload("res://scripts/combat/boss_sprites.gd")
+const Epic := preload("res://scripts/combat/epic_fx.gd")
+
+## Paleta del metal líquido (gris, como pidió Johan).
+const M_DARK := Color(0.16, 0.17, 0.2)
+const M_MID := Color(0.5, 0.53, 0.58)
+const M_LIGHT := Color(0.8, 0.83, 0.87)
+const M_SHINE := Color(0.97, 0.98, 1.0)
+const M_LINE := Color(0.06, 0.06, 0.08)
+const ICE := Color(0.7, 0.9, 1.0)
+const DANGER := Color(1.0, 0.25, 0.2)
+
+
+class U extends RefCounted:
+	static func ell(ci: CanvasItem, c: Vector2, r: Vector2, col: Color, rot: float = 0.0) -> void:
+		var pts := PackedVector2Array()
+		for i in 28:
+			var a := TAU * i / 28.0
+			pts.append(c + Vector2(cos(a) * r.x, sin(a) * r.y).rotated(rot))
+		ci.draw_colored_polygon(pts, col)
+
+	static func ell_line(ci: CanvasItem, c: Vector2, r: Vector2, col: Color, w: float = 2.0) -> void:
+		var pts := PackedVector2Array()
+		for i in 29:
+			var a := TAU * i / 28.0
+			pts.append(c + Vector2(cos(a) * r.x, sin(a) * r.y))
+		ci.draw_polyline(pts, col, w)
+
+	## Polígono de metal: relleno medio, borde oscuro y un brillo arriba a la izquierda.
+	static func metal(ci: CanvasItem, pts: PackedVector2Array, tint: Color = Color.WHITE, frozen: float = 0.0) -> void:
+		if pts.size() < 3:
+			return
+		var mid := M_MID.lerp(ICE, frozen * 0.7) * tint
+		ci.draw_colored_polygon(pts, mid)
+		var c := Vector2.ZERO
+		for p in pts:
+			c += p
+		c /= pts.size()
+		var hi := PackedVector2Array()
+		for p in pts:
+			hi.append(c + (p - c) * 0.55 + Vector2(-2, -3))
+		ci.draw_colored_polygon(hi, Color(M_LIGHT.lerp(Color.WHITE, frozen * 0.5), 0.75) * Color(tint, 1.0))
+		var closed := pts.duplicate()
+		closed.append(pts[0])
+		ci.draw_polyline(closed, M_LINE, 2.0)
+
+	static func text(ci: CanvasItem, pos: Vector2, s: String, size: int, col: Color, width: float = -1.0, align: int = HORIZONTAL_ALIGNMENT_LEFT) -> void:
+		var f := ThemeDB.fallback_font
+		ci.draw_string_outline(f, pos, s, align, width, size, 4, Color(0, 0, 0, col.a * 0.85))
+		ci.draw_string(f, pos, s, align, width, size, col)
+
+	static func seg_dist(p: Vector2, a: Vector2, b: Vector2) -> float:
+		var ab := b - a
+		var l2 := ab.length_squared()
+		if l2 < 0.001:
+			return p.distance_to(a)
+		var k := clampf((p - a).dot(ab) / l2, 0.0, 1.0)
+		return p.distance_to(a + ab * k)
+
+	static func zig(ci: CanvasItem, a: Vector2, b: Vector2, col: Color, w: float, seed_v: int, jag: float = 14.0) -> void:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = seed_v
+		var pts := PackedVector2Array([a])
+		var side := (b - a).orthogonal().normalized()
+		for i in range(1, 8):
+			pts.append(a.lerp(b, i / 8.0) + side * rng.randf_range(-jag, jag))
+		pts.append(b)
+		ci.draw_polyline(pts, Color(col, col.a * 0.35), w * 2.6)
+		ci.draw_polyline(pts, col, w)
+		ci.draw_polyline(pts, Color(1, 1, 1, col.a), maxf(1.0, w * 0.35))
+
+	static func star(ci: CanvasItem, c: Vector2, r: float, col: Color, rot: float = 0.0) -> void:
+		var pts := PackedVector2Array()
+		for i in 10:
+			var rr := r if i % 2 == 0 else r * 0.45
+			var a := rot + TAU * i / 10.0 - PI * 0.5
+			pts.append(c + Vector2(cos(a), sin(a)) * rr)
+		ci.draw_colored_polygon(pts, col)
+
+	## Sprite de grokbot "boss_leak_<name>" si existe (centrado). false = no hay.
+	static func spr(ci: CanvasItem, name: String, at: Vector2, k: float = 1.0, rot: float = 0.0, col: Color = Color.WHITE, flip: bool = false) -> bool:
+		var tex: Texture2D = Spr.tex("boss_leak_" + name)
+		if tex == null:
+			return false
+		var sz := tex.get_size()
+		ci.draw_set_transform(at, rot, Vector2(-k if flip else k, k))
+		ci.draw_texture(tex, -sz * 0.5, col)
+		ci.draw_set_transform(Vector2.ZERO)
+		return true
+
+	static func add_hurtbox(n: Node2D, size: Vector2, at: Vector2) -> Area2D:
+		var hurt := Area2D.new()
+		hurt.name = "Hurtbox"
+		hurt.collision_layer = 2
+		hurt.collision_mask = 0
+		hurt.monitoring = false
+		var cs := CollisionShape2D.new()
+		var r := RectangleShape2D.new()
+		r.size = size
+		cs.shape = r
+		cs.position = at
+		hurt.add_child(cs)
+		n.add_child(hurt)
+		return hurt
+
+
+## Base de los peligros: sabe si el jugador revisado le está haciendo parry de frente.
+class LHazard extends BossFx.Hazard:
+	func parried() -> bool:
+		if not player_ok():
+			return false
+		var cc: Node = _who().get("class_controller")
+		return cc != null and bool(cc.get("parrying")) and bool(cc.call("parry_covers", global_position))
+
+	func feet_in(center: Vector2, r: float, flat: float = 0.5) -> bool:
+		if not player_ok():
+			return false
+		var d := player_feet() - center
+		return Vector2(d.x, d.y / flat).length() < r
+
+	func boss_core() -> Vector2:
+		return boss.global_position + Vector2(0, -80) if is_instance_valid(boss) else global_position
+
+
+# ====================================================================================
+# PROYECTIL GENÉRICO (espadas de luz, cuchillos, kunai, agujas, bumerán, escudo, martillo, cohete...)
+# ====================================================================================
+
+class Proj extends LHazard:
+	var kind := "orb"
+	var vel := Vector2.ZERO
+	var r := 16.0
+	var dmg := 1
+	var life := 4.0
+	var parryable := true
+	var unblockable := false
+	var homing := 0.0           ## giro por segundo hacia el jugador
+	var ret_after := -1.0       ## > 0: vuelve a la mano del boss después de ese tiempo (bumerán, aguja, martillo)
+	var bounces := 0            ## rebota en las paredes (escudo)
+	var arena: Rect2
+	var slow := 0.0             ## > 0: al tocar, ralentiza (telaraña) ...
+	var root := 0.0             ## ... o inmoviliza (atadura de luz) esos segundos
+	var explode_r := 0.0        ## cohete: explota al tocar o al acabarse
+	var k := 1.0
+	var col := M_LIGHT
+	var spin := 0.0
+	var t := 0.0
+	var reflected := false
+	var _rot := 0.0
+	var _returning := false
+	var _trail: Array = []
+
+	func _ready() -> void:
+		z_index = 6
+		_rot = vel.angle()
+
+	func _process(delta: float) -> void:
+		t += delta
+		if homing > 0.0 and not reflected and not _returning:
+			for v in victims():
+				_victim = v
+				break
+			if player_ok():
+				var want := (player_body() - global_position).angle()
+				var cur := vel.angle()
+				var diff := wrapf(want - cur, -PI, PI)
+				vel = vel.rotated(clampf(diff, -homing * delta, homing * delta))
+			_victim = null
+		if ret_after > 0.0 and t >= ret_after and not reflected:
+			_returning = true
+		if _returning and is_instance_valid(boss):
+			var to: Vector2 = boss.global_position + Vector2(30, -70) - global_position
+			vel = vel.lerp(to.normalized() * maxf(vel.length(), 520.0), minf(1.0, delta * 6.0))
+			if to.length() < 34.0:
+				queue_free()
+				return
+		global_position += vel * delta
+		if kind == "ram":
+			_rot = 0.0
+			if randf() < 0.35 and vel.length() > 1.0:
+				GameFeel.dust(get_parent(), global_position + Vector2(0, 30), 1, -vel * 0.1, 4.0, Vector2(30, 4))
+		elif spin == 0.0:
+			_rot = vel.angle()
+		else:
+			_rot += spin * delta
+		_trail.push_front(global_position)
+		if _trail.size() > 8:
+			_trail.pop_back()
+		if bounces > 0 and arena.size != Vector2.ZERO:
+			var p := global_position
+			if p.x < arena.position.x + 10 or p.x > arena.end.x - 10:
+				vel.x = -vel.x
+				bounces -= 1
+				_spark()
+			if p.y < arena.position.y + 10 or p.y > arena.end.y - 10:
+				vel.y = -vel.y
+				bounces -= 1
+				_spark()
+			global_position = Vector2(clampf(p.x, arena.position.x + 10, arena.end.x - 10), clampf(p.y, arena.position.y + 10, arena.end.y - 10))
+		if reflected:
+			if is_instance_valid(boss) and global_position.distance_to(boss_core()) < 60.0:
+				if boss.has_method("take_hit"):
+					boss.call("take_hit", 3, global_position)
+				Epic.burst(get_parent(), global_position, Color(1, 1, 0.8), 16, 320.0)
+				queue_free()
+				return
+		elif touch_any(r + 10.0 * k):
+			if first_hit():
+				if parryable and parried():
+					_who().call("take_hit", dmg, global_position, false)   # el jugador hace su parry
+					_reflect()
+				else:
+					hurt(dmg, unblockable or not parryable)
+					var pl := _who()
+					if (slow > 0.0 or root > 0.0) and is_instance_valid(pl) and float(pl.get("speed_mult")) > 0.0:
+						var keep := float(pl.get("speed_mult"))
+						pl.set("speed_mult", 0.0 if root > 0.0 else 0.45)
+						pl.get_tree().create_timer(maxf(slow, root)).timeout.connect(func() -> void:
+							if is_instance_valid(pl):
+								pl.set("speed_mult", maxf(keep, 1.0)))
+					if explode_r > 0.0:
+						_boom()
+						return
+					if ret_after <= 0.0 and bounces <= 0:
+						queue_free()
+						return
+			_victim = null
+		if t > life:
+			if explode_r > 0.0:
+				_boom()
+				return
+			queue_free()
+			return
+		queue_redraw()
+
+	func _reflect() -> void:
+		reflected = true
+		_returning = false
+		if is_instance_valid(boss):
+			vel = (boss_core() - global_position).normalized() * maxf(vel.length() * 1.3, 520.0)
+		else:
+			vel = -vel
+		col = Color(1, 0.95, 0.6)
+		GameFeel.parry_burst(get_parent(), global_position, 30.0)
+
+	func _spark() -> void:
+		Epic.burst(get_parent(), global_position, M_SHINE, 8, 200.0)
+
+	func _boom() -> void:
+		var z := Zone.new()
+		z.boss = boss
+		z.player = player
+		z.style = "boom"
+		z.r = explode_r
+		z.warn = 0.0
+		z.dmg = dmg
+		get_parent().add_child(z)
+		z.global_position = global_position
+		queue_free()
+
+	func _draw() -> void:
+		for i in _trail.size():
+			var p: Vector2 = _trail[i] - global_position
+			draw_circle(p, r * k * (1.0 - i / 9.0) * 0.6, Color(col, 0.18 * (1.0 - i / 9.0)))
+		if U.spr(self, "p_" + kind, Vector2.ZERO, k, _rot, Color.WHITE if not reflected else Color(1, 1, 0.6)):
+			return
+		draw_set_transform(Vector2.ZERO, _rot, Vector2(k, k))
+		var c := col
+		match kind:
+			"beam_sword":   # rayo de espada (homenaje): hoja de luz plateada
+				draw_colored_polygon(PackedVector2Array([Vector2(26, 0), Vector2(6, -7), Vector2(-22, -5), Vector2(-22, 5), Vector2(6, 7)]), Color(c, 0.9))
+				draw_colored_polygon(PackedVector2Array([Vector2(20, 0), Vector2(4, -3), Vector2(-16, -2), Vector2(-16, 2), Vector2(4, 3)]), Color.WHITE)
+				draw_rect(Rect2(-28, -9, 6, 18), M_MID)
+			"knife", "kunai":
+				var w := 5.0 if kind == "knife" else 6.0
+				draw_colored_polygon(PackedVector2Array([Vector2(16, 0), Vector2(0, -w), Vector2(-6, 0), Vector2(0, w)]), M_LIGHT)
+				draw_line(Vector2(-6, 0), Vector2(-16, 0), M_DARK, 3.0)
+				if kind == "kunai":
+					draw_arc(Vector2(-19, 0), 3.5, 0, TAU, 10, M_LIGHT, 2.0)
+				draw_line(Vector2(14, 0), Vector2(-2, 0), Color.WHITE, 1.5)
+			"needle":
+				draw_line(Vector2(-24, 0), Vector2(24, 0), M_LIGHT, 4.0)
+				draw_colored_polygon(PackedVector2Array([Vector2(32, 0), Vector2(22, -4), Vector2(22, 4)]), M_SHINE)
+				if is_instance_valid(boss):
+					draw_set_transform(Vector2.ZERO)
+					draw_line(Vector2.ZERO, boss.global_position + Vector2(20, -80) - global_position, Color(0.9, 0.9, 0.95, 0.6), 1.5)
+			"boomerang":
+				draw_polyline(PackedVector2Array([Vector2(-14, 12), Vector2(0, -2), Vector2(14, 12)]), M_LINE, 9.0)
+				draw_polyline(PackedVector2Array([Vector2(-14, 12), Vector2(0, -2), Vector2(14, 12)]), M_LIGHT, 6.0)
+			"shield":
+				draw_circle(Vector2.ZERO, 20, M_LINE)
+				draw_circle(Vector2.ZERO, 18, M_MID)
+				draw_circle(Vector2.ZERO, 13, M_LIGHT)
+				draw_circle(Vector2.ZERO, 8, M_MID)
+				U.star(self, Vector2.ZERO, 6, M_SHINE, -_rot)
+			"hammer":
+				draw_rect(Rect2(-18, -2, 18, 4), M_DARK)
+				draw_rect(Rect2(0, -12, 18, 24), M_LINE)
+				draw_rect(Rect2(1, -11, 16, 22), M_MID)
+				draw_rect(Rect2(3, -9, 6, 18), M_LIGHT)
+			"rocket":
+				draw_rect(Rect2(-14, -5, 24, 10), M_MID)
+				draw_colored_polygon(PackedVector2Array([Vector2(18, 0), Vector2(10, -5), Vector2(10, 5)]), DANGER)
+				draw_circle(Vector2(-17, 0), 5 + sin(t * 40.0) * 2.0, Color(1, 0.7, 0.2, 0.9))
+			"web":
+				for i in 6:
+					var a := TAU * i / 6.0
+					draw_line(Vector2.ZERO, Vector2(cos(a), sin(a)) * 14.0, Color(0.95, 0.95, 1.0), 1.5)
+				draw_arc(Vector2.ZERO, 8, 0, TAU, 12, Color(0.95, 0.95, 1.0), 1.2)
+				draw_arc(Vector2.ZERO, 13, 0, TAU, 12, Color(0.95, 0.95, 1.0), 1.2)
+			"spirit":   # alma vengativa (homenaje): cabeza fantasma que vuela
+				draw_circle(Vector2(4, 0), 13, Color(0.95, 0.95, 1.0, 0.9))
+				draw_colored_polygon(PackedVector2Array([Vector2(-4, -11), Vector2(-28, -6), Vector2(-20, 0), Vector2(-30, 6), Vector2(-4, 11)]), Color(0.85, 0.85, 0.95, 0.75))
+				draw_circle(Vector2(8, -4), 3, M_LINE)
+				draw_circle(Vector2(8, 4), 3, M_LINE)
+			"star":
+				U.star(self, Vector2.ZERO, 11, Color(1, 0.95, 0.75), t * 6.0)
+				draw_circle(Vector2.ZERO, 4, Color.WHITE)
+			"bind":    # atadura de luz (homenaje): esfera blanca con anillos
+				draw_circle(Vector2.ZERO, 14, Color(1, 1, 0.85, 0.35))
+				draw_circle(Vector2.ZERO, 9, Color(1, 1, 0.9))
+				draw_arc(Vector2.ZERO, 16, t * 8.0, t * 8.0 + 4.0, 16, Color(1, 0.9, 0.5), 2.0)
+			"ram":   # carnero de la forja (homenaje): cabeza con cuernos enroscados, de metal al rojo
+				draw_set_transform(Vector2.ZERO, 0.0, Vector2(k * signf(vel.x if vel.x != 0.0 else 1.0), k))
+				U.ell(self, Vector2(-30, 6), Vector2(46, 26), M_DARK)
+				U.ell(self, Vector2(-30, 2), Vector2(42, 22), M_MID)
+				U.ell(self, Vector2(14, -6), Vector2(22, 18), M_LIGHT)
+				draw_arc(Vector2(6, -14), 16, -PI * 0.2, PI * 1.3, 16, Color(1, 0.55, 0.2), 7.0)
+				draw_arc(Vector2(6, -14), 9, -PI * 0.2, PI * 1.3, 12, M_SHINE, 3.0)
+				draw_circle(Vector2(26, -8), 3, Color(1, 0.5, 0.15))
+				for j in 4:
+					draw_line(Vector2(-60 - j * 10, -10 + j * 8), Vector2(-90 - j * 14, -14 + j * 8), Color(1, 0.55, 0.2, 0.6), 4.0)
+			"bullet":
+				draw_line(Vector2(-10, 0), Vector2(6, 0), Color(1, 0.85, 0.5, 0.6), 4.0)
+				draw_circle(Vector2(6, 0), 3.5, M_SHINE)
+			_:
+				draw_circle(Vector2.ZERO, r, Color(c, 0.35))
+				draw_circle(Vector2.ZERO, r * 0.6, c)
+		draw_set_transform(Vector2.ZERO)
+
+
+# ====================================================================================
+# ZONA CON AVISO (bombas, golpes al piso, rayos, tentáculos, explosiones, lengua...)
+# ====================================================================================
+
+class Zone extends LHazard:
+	var style := "boom"        ## boom bomb slam bolt tentacle tongue snap spin silk claw shriek spark
+	var shape := "circle"      ## circle | line | ring
+	var r := 70.0
+	var r_in := 0.0            ## ring: radio interior seguro
+	var to := Vector2.ZERO     ## line: punto final (relativo)
+	var width := 40.0
+	var warn := 0.8
+	var active := 0.25
+	var dmg := 2
+	var unblockable := true
+	var follow: Node2D         ## la zona sigue a este nodo (giro del boss)
+	var col := DANGER
+	var t := 0.0
+	var _hit_done := false
+	var _seed := 0
+
+	func _ready() -> void:
+		z_index = 0 if style != "bolt" else 6
+		_seed = randi()
+
+	func _inside() -> bool:
+		match shape:
+			"line":
+				return player_ok() and U.seg_dist(player_feet(), global_position, global_position + to) < width * 0.5 + 8.0
+			"ring":
+				if not player_ok():
+					return false
+				var d := player_feet() - global_position
+				var l := Vector2(d.x, d.y * 2.0).length()
+				return l < r and l > r_in
+			_:
+				return feet_in(global_position, r)
+
+	func _process(delta: float) -> void:
+		t += delta
+		if follow and is_instance_valid(follow):
+			global_position = follow.global_position
+		if t >= warn and t < warn + active:
+			if not _hit_done:
+				_hit_done = true
+				_impact()
+			for v in victims():
+				_victim = v
+				if dmg > 0 and _inside() and first_hit():
+					hurt(dmg, unblockable)
+			_victim = null
+		if t > warn + active + 0.45:
+			queue_free()
+		queue_redraw()
+
+	func _impact() -> void:
+		var par := get_parent()
+		match style:
+			"boom", "bomb":
+				Epic.burst(par, global_position, Color(1, 0.7, 0.3), 22, 380.0)
+				Epic.ring(par, global_position, Color(1, 0.8, 0.4), r * 1.4, 0.4, 8.0)
+				Epic.scorch(par, global_position, Color(1, 0.5, 0.2), r * 0.7, 2.0)
+				Epic.cam_punch(get_tree(), 0.03, 0.15)
+			"slam", "shriek":
+				Epic.ring(par, global_position, M_SHINE, r * 1.3, 0.45, 10.0)
+				GameFeel.dust(par, global_position, 10, Vector2.ZERO, 6.0, Vector2(r * 0.6, 8))
+				Epic.cam_punch(get_tree(), 0.04, 0.18)
+			"bolt":
+				Epic.burst(par, global_position, Color(0.7, 0.85, 1.0), 16, 340.0)
+				Epic.scorch(par, global_position, Color(0.5, 0.7, 1.0), r * 0.6, 1.6)
+			"tentacle", "spike", "claw":
+				Epic.shards(par, global_position, M_LIGHT, 8, 260.0, 5.0)
+			"forge":
+				Epic.burst(par, global_position, Color(1, 0.55, 0.15), 14, 300.0)
+				Epic.scorch(par, global_position, Color(1, 0.45, 0.1), r * 0.7, 1.6)
+			"snap":
+				Epic.burst(par, global_position, Color(0.75, 0.65, 0.5), 14, 120.0, 0.0, 1.2)
+			_:
+				Epic.burst(par, global_position, M_SHINE, 12, 260.0)
+
+	func _draw() -> void:
+		var k := clampf(t / maxf(0.01, warn), 0.0, 1.0)
+		var on := t >= warn and t < warn + active + 0.3
+		var fade := 1.0 if t < warn + active else clampf(1.0 - (t - warn - active) / 0.45, 0.0, 1.0)
+		# aviso
+		if t < warn:
+			match shape:
+				"line":
+					var n := to.orthogonal().normalized() * width * 0.5
+					draw_colored_polygon(PackedVector2Array([n, to + n, to - n, -n]), Color(col, 0.12 + 0.2 * k))
+					draw_polyline(PackedVector2Array([n, to + n, to - n, -n, n]), Color(col, 0.4 + 0.5 * k), 2.0)
+				"ring":
+					U.ell(self, Vector2.ZERO, Vector2(r, r * 0.5), Color(col, 0.1 + 0.18 * k))
+					U.ell(self, Vector2.ZERO, Vector2(r_in, r_in * 0.5), Color(0.2, 1.0, 0.4, 0.12))
+					U.ell_line(self, Vector2.ZERO, Vector2(r, r * 0.5), Color(col, 0.5 + 0.5 * k))
+				_:
+					U.ell(self, Vector2.ZERO, Vector2(r, r * 0.5) * (0.3 + 0.7 * k), Color(col, 0.14 + 0.22 * k))
+					U.ell_line(self, Vector2.ZERO, Vector2(r, r * 0.5), Color(col, 0.45 + 0.5 * k))
+			if style == "bomb":
+				# bomba redonda con mecha (homenaje) que cae y parpadea
+				var y := -18.0 if k > 0.25 else lerpf(-300.0, -18.0, k / 0.25)
+				draw_circle(Vector2(0, y), 15, M_LINE)
+				draw_circle(Vector2(0, y), 13, M_MID if fmod(t, 0.3 - 0.2 * k) > 0.08 else Color(1, 0.4, 0.3))
+				draw_circle(Vector2(-4, y - 4), 4, M_SHINE)
+				draw_line(Vector2(4, y - 12), Vector2(9, y - 20), Color(0.5, 0.4, 0.3), 2.0)
+				draw_circle(Vector2(9, y - 21), 3 + randf() * 2.0, Color(1, 0.8, 0.3))
+			return
+		if not on:
+			return
+		match style:
+			"bolt":
+				U.zig(self, Vector2(0, -620), Vector2.ZERO, Color(0.75, 0.88, 1.0, fade), 7.0, _seed + int(t * 30.0))
+				U.ell(self, Vector2.ZERO, Vector2(r, r * 0.5), Color(0.7, 0.85, 1.0, 0.35 * fade))
+			"tentacle", "spike":
+				for i in 5:
+					var a := TAU * i / 5.0 + _seed
+					var base := Vector2(cos(a) * r * 0.5, sin(a) * r * 0.25)
+					var h := (70.0 + 25.0 * (i % 2)) * clampf((t - warn) / 0.12, 0.0, 1.0) * fade
+					draw_colored_polygon(PackedVector2Array([base + Vector2(-8, 0), base + Vector2(8, 0), base + Vector2(2, -h)]), M_MID)
+					draw_line(base + Vector2(-2, -4), base + Vector2(1, -h * 0.9), M_SHINE, 2.0)
+			"forge":
+				var hh := 60.0 * clampf((t - warn) / 0.1, 0.0, 1.0) * fade
+				draw_colored_polygon(PackedVector2Array([Vector2(-r * 0.5, 0), Vector2(r * 0.5, 0), Vector2(r * 0.2, -hh), Vector2(-r * 0.25, -hh * 0.8)]), Color(0.4, 0.38, 0.42, fade))
+				U.ell(self, Vector2.ZERO, Vector2(r, r * 0.5), Color(1, 0.45, 0.1, 0.5 * fade))
+			"tongue":
+				var e := to * clampf((t - warn) / 0.1, 0.0, 1.0)
+				draw_line(Vector2.ZERO, e, Color(0.55, 0.57, 0.62, fade), width * 0.6)
+				draw_line(Vector2.ZERO, e, Color(0.85, 0.87, 0.9, fade), width * 0.25)
+			"claw", "silk":
+				var n2 := to.orthogonal().normalized() * width * 0.5
+				for j in 3:
+					var off := n2 * (j - 1) * 0.6
+					draw_line(off, to + off, Color(M_SHINE, fade), 4.0)
+			"spin":
+				U.ell_line(self, Vector2.ZERO, Vector2(r, r * 0.5), Color(M_SHINE, fade), 10.0)
+				U.ell_line(self, Vector2.ZERO, Vector2(r * 0.85, r * 0.42), Color(0.75, 1.0, 0.8, fade * 0.7), 5.0)
+			"snap":
+				for i in 12:
+					var p := Vector2(randf_range(-r, r), randf_range(-r * 0.5, r * 0.5))
+					draw_rect(Rect2(p, Vector2(3, 3)), Color(0.75, 0.65, 0.5, fade))
+			"spark":
+				var n3 := to.orthogonal().normalized() * width * 0.5
+				draw_colored_polygon(PackedVector2Array([n3, to + n3, to - n3, -n3]), Color(1, 1, 0.85, 0.85 * fade))
+			_:
+				if shape == "line":
+					var n4 := to.orthogonal().normalized() * width * 0.5
+					draw_colored_polygon(PackedVector2Array([n4, to + n4, to - n4, -n4]), Color(M_SHINE, 0.6 * fade))
+				elif shape == "ring":
+					U.ell_line(self, Vector2.ZERO, Vector2(r, r * 0.5), Color(M_SHINE, fade), 8.0)
+				else:
+					U.ell(self, Vector2.ZERO, Vector2(r, r * 0.5), Color(1, 0.85, 0.6, 0.45 * fade))
+
+
+# ====================================================================================
+# RAYO LARGO (chispa final, rifle de precisión, rayo del pecho)
+# ====================================================================================
+
+class Beam extends LHazard:
+	var style := "spark"       ## spark | sniper | unibeam
+	var angle := 0.0
+	var sweep := 0.0           ## radianes que barre mientras dispara
+	var length := 1500.0
+	var width := 60.0
+	var charge := 0.9
+	var dur := 1.0
+	var dmg := 2
+	var aim: Node2D            ## sniper: sigue al jugador mientras apunta
+	var unblockable := true
+	var t := 0.0
+	var _a0 := 0.0
+
+	func _ready() -> void:
+		z_index = 7
+		_a0 = angle
+
+	func _end() -> Vector2:
+		return Vector2.RIGHT.rotated(angle) * length
+
+	func _process(delta: float) -> void:
+		t += delta
+		if t < charge * 0.75 and aim and is_instance_valid(aim):
+			angle = lerp_angle(angle, (aim.global_position + Vector2(0, -30) - global_position).angle(), minf(1.0, delta * 8.0))
+			_a0 = angle
+		if t >= charge:
+			var k := clampf((t - charge) / maxf(0.01, dur), 0.0, 1.0)
+			angle = _a0 + sweep * k
+			for v in victims():
+				_victim = v
+				if dmg > 0 and player_ok() and U.seg_dist(player_body(), global_position, global_position + _end()) < width * 0.5 + 10.0 and cd_ok("beam", 0.45):
+					if not unblockable and parried():
+						_who().call("take_hit", dmg, global_position, false)
+					else:
+						hurt(dmg, unblockable)
+			_victim = null
+		if t > charge + dur + 0.3:
+			queue_free()
+		queue_redraw()
+
+	func _draw() -> void:
+		var e := _end()
+		var n := e.orthogonal().normalized()
+		if t < charge:
+			var k := t / charge
+			var w := 2.0 if style == "sniper" else 3.0 + 6.0 * k
+			draw_line(Vector2.ZERO, e, Color(1, 0.2, 0.15, 0.35 + 0.6 * k), w)
+			if style != "sniper":
+				draw_colored_polygon(PackedVector2Array([n * width * 0.5, e + n * width * 0.5, e - n * width * 0.5, -n * width * 0.5]), Color(1, 0.3, 0.2, 0.08 + 0.12 * k))
+			draw_circle(Vector2.ZERO, 8 + 18 * k, Color(1, 1, 0.9, 0.3 + 0.5 * k))
+			return
+		var fade := clampf(1.0 - (t - charge - dur) / 0.3, 0.0, 1.0)
+		var flick := 1.0 + 0.12 * sin(t * 60.0)
+		match style:
+			"sniper":
+				draw_line(Vector2.ZERO, e, Color(1, 0.95, 0.8, fade), 10.0 * fade)
+				draw_line(Vector2.ZERO, e, Color(1, 1, 1, fade), 4.0)
+			"unibeam":
+				for i in 3:
+					var ww := width * flick * (1.0 - i * 0.3)
+					draw_colored_polygon(PackedVector2Array([n * ww * 0.5, e + n * ww * 0.5, e - n * ww * 0.5, -n * ww * 0.5]), Color([Color(0.5, 0.8, 1.0), Color(0.75, 0.9, 1.0), Color.WHITE][i], 0.5 * fade + i * 0.15))
+			_:
+				# chispa final (homenaje): rayo blanco con bordes de colores
+				var cols := [Color(1, 0.4, 0.8), Color(1, 0.95, 0.5), Color(0.6, 1, 1), Color.WHITE]
+				for i in 4:
+					var ww2 := width * flick * (1.25 - i * 0.3)
+					draw_colored_polygon(PackedVector2Array([n * ww2 * 0.5, e + n * ww2 * 0.5, e - n * ww2 * 0.5, -n * ww2 * 0.5]), Color(cols[i], (0.35 + i * 0.2) * fade))
+		draw_circle(Vector2.ZERO, width * 0.6 * fade, Color(1, 1, 1, 0.8 * fade))
+
+
+# ====================================================================================
+# ZONA QUE RALENTIZA (trampa, telaraña) o HUMO (velo del crepúsculo)
+# ====================================================================================
+
+class SlowField extends LHazard:
+	var style := "trap"     ## trap | web | smoke | singular
+	var r := 70.0
+	var life := 4.0
+	var slow := 0.45
+	var t := 0.0
+	var _slowed: Dictionary = {}
+
+	func _ready() -> void:
+		z_index = 0 if style != "smoke" else 9
+
+	func _process(delta: float) -> void:
+		t += delta
+		if style != "smoke":
+			for v in CoopBoss_targets():
+				_victim = v
+				var inside := feet_in(global_position, r)
+				var id := (v as Node).get_instance_id()
+				if inside and not _slowed.has(id) and float(v.get("speed_mult")) > 0.0:
+					_slowed[id] = v
+					v.set("speed_mult", slow)
+				elif not inside and _slowed.has(id):
+					_slowed.erase(id)
+					v.set("speed_mult", 1.0)
+			_victim = null
+		if t > life:
+			_release()
+			queue_free()
+		queue_redraw()
+
+	func CoopBoss_targets() -> Array:
+		return victims()
+
+	func _release() -> void:
+		for id in _slowed:
+			var v: Node = _slowed[id]
+			if is_instance_valid(v):
+				v.set("speed_mult", 1.0)
+		_slowed.clear()
+
+	func _exit_tree() -> void:
+		_release()
+
+	func _draw() -> void:
+		var a := clampf(minf(t / 0.25, (life - t) / 0.4), 0.0, 1.0)
+		match style:
+			"web":
+				for i in 8:
+					var an := TAU * i / 8.0
+					draw_line(Vector2.ZERO, Vector2(cos(an) * r, sin(an) * r * 0.5), Color(0.95, 0.95, 1.0, 0.7 * a), 1.5)
+				for j in 3:
+					U.ell_line(self, Vector2.ZERO, Vector2(r, r * 0.5) * (0.35 + j * 0.3), Color(0.95, 0.95, 1.0, 0.6 * a), 1.2)
+			"smoke":
+				for i in 9:
+					var an2 := TAU * i / 9.0 + t * 0.4
+					draw_circle(Vector2(cos(an2) * r * 0.5, sin(an2) * r * 0.25 - 20.0), r * 0.55, Color(0.25, 0.22, 0.3, 0.55 * a))
+			"singular":
+				U.ell(self, Vector2.ZERO, Vector2(r, r * 0.5), Color(1, 0.95, 0.6, 0.18 * a))
+				U.ell_line(self, Vector2.ZERO, Vector2(r, r * 0.5), Color(1, 0.9, 0.5, 0.8 * a), 3.0)
+				draw_circle(Vector2(0, -10 + sin(t * 4.0) * 4.0), 12, Color(1, 1, 0.85, a))
+			_:
+				U.ell(self, Vector2.ZERO, Vector2(r, r * 0.5), Color(0.3, 0.75, 1.0, 0.16 * a))
+				U.ell_line(self, Vector2.ZERO, Vector2(r, r * 0.5), Color(0.5, 0.85, 1.0, 0.8 * a), 2.0)
+				draw_rect(Rect2(-10, -16, 20, 16), M_MID)
+				draw_circle(Vector2(0, -16), 5, Color(0.4, 0.9, 1.0, 0.6 + 0.4 * sin(t * 6.0)))
+
+
+# ====================================================================================
+# ESBIRRO: zombi de metal líquido (horda)
+# ====================================================================================
+
+class Zombie extends Node2D:
+	var boss: Node2D
+	var arena: Rect2
+	var hp := 3
+	var t := 0.0
+	var _cd := 0.8
+	var _rise := 0.0
+	var _dead := false
+
+	func _ready() -> void:
+		add_to_group("enemies")
+		add_to_group("boss_minion")
+		z_index = 2
+		U.add_hurtbox(self, Vector2(30, 52), Vector2(0, -26))
+		GameFeel.add_shadow(self, Vector2(0, -1), Vector2(14, 5))
+
+	func lock_point() -> Vector2:
+		return global_position + Vector2(0, -30)
+
+	func take_hit(amount: int, from: Vector2) -> void:
+		if _dead:
+			return
+		hp -= amount
+		GameFeel.flash(self, 0.1, Color.WHITE)
+		global_position += (global_position - from).normalized() * 10.0
+		if hp <= 0:
+			die()
+
+	func die() -> void:
+		if _dead:
+			return
+		_dead = true
+		remove_from_group("enemies")
+		Epic.shards(get_parent(), global_position + Vector2(0, -20), M_LIGHT, 8, 220.0, 4.0)
+		var tw := create_tween()
+		tw.tween_property(self, "scale", Vector2(1.6, 0.1), 0.3)
+		tw.tween_callback(queue_free)
+
+	func _process(delta: float) -> void:
+		t += delta
+		_rise = minf(1.0, _rise + delta * 1.5)
+		queue_redraw()
+		if _dead or _rise < 1.0 or not is_instance_valid(boss):
+			return
+		var tg: Node2D = null
+		var best := 1.0e9
+		for p in get_tree().get_nodes_in_group("player"):
+			if is_instance_valid(p) and not bool(p.get("coop_ko")):
+				var d := (p as Node2D).global_position.distance_to(global_position)
+				if d < best:
+					best = d
+					tg = p
+		if tg == null:
+			return
+		var to := tg.global_position - global_position
+		if to.length() > 30.0:
+			global_position += to.normalized() * 48.0 * delta
+		_cd -= delta
+		if to.length() < 40.0 and _cd <= 0.0:
+			_cd = 1.3
+			tg.call("take_hit", 1, global_position, false)
+		if arena.size != Vector2.ZERO:
+			global_position = global_position.clamp(arena.position + Vector2(20, 40), arena.end - Vector2(20, 10))
+
+	func _draw() -> void:
+		var h := 54.0 * _rise
+		var sway := sin(t * 3.0) * 3.0
+		if U.spr(self, "zombie_%d" % (int(t * 4.0) % 2), Vector2(0, -h * 0.5), 1.0, 0.0, Color(1, 1, 1, _rise)):
+			return
+		U.metal(self, PackedVector2Array([Vector2(-10, 0), Vector2(10, 0), Vector2(12 + sway, -h * 0.7), Vector2(-12 + sway, -h * 0.7)]))
+		draw_circle(Vector2(sway, -h * 0.82), 10 * _rise, M_MID)
+		draw_circle(Vector2(sway - 3, -h * 0.86), 4 * _rise, M_SHINE)
+		draw_line(Vector2(sway + 8, -h * 0.6), Vector2(sway + 24, -h * 0.55), M_MID, 5.0)
+		draw_line(Vector2(sway - 8, -h * 0.6), Vector2(sway + 18, -h * 0.5), M_MID, 5.0)
+
+
+# ====================================================================================
+# CONGELAR: extintor de CO2 -> bote que vuela al boss -> nube helada
+# ====================================================================================
+
+## Extintor de CO2 del laboratorio. Golpéalo: lanza un bote de CO2 a donde está el boss; si la nube lo
+## atrapa, se CONGELA. Se recarga en RELOAD segundos.
+class Extinguisher extends Node2D:
+	const RELOAD := 11.0
+	var boss: Node2D
+	var charge := 1.0
+	var t := 0.0
+	var _hit_flash := 0.0
+
+	func _ready() -> void:
+		z_index = 1
+		U.add_hurtbox(self, Vector2(36, 64), Vector2(0, -32))
+		GameFeel.add_shadow(self, Vector2(0, -1), Vector2(16, 5))
+		var body := StaticBody2D.new()
+		body.collision_layer = 1
+		body.collision_mask = 0
+		var cs := CollisionShape2D.new()
+		var sh := RectangleShape2D.new()
+		sh.size = Vector2(26, 12)
+		cs.shape = sh
+		cs.position = Vector2(0, -5)
+		body.add_child(cs)
+		add_child(body)
+
+	func ready_now() -> bool:
+		return charge >= 1.0
+
+	func take_hit(_amount: int, _from: Vector2) -> void:
+		_hit_flash = 1.0
+		if not ready_now() or not is_instance_valid(boss) or not boss.has_method("frost_target"):
+			return
+		charge = 0.0
+		var target: Vector2 = boss.call("frost_target")
+		var c := Canister.new()
+		c.boss = boss
+		c.from = global_position + Vector2(0, -50)
+		c.to = target
+		get_parent().add_child(c)
+		Epic.burst(get_parent(), global_position + Vector2(0, -50), ICE, 18, 260.0)
+		GameFeel.dust(get_parent(), global_position, 6, Vector2.ZERO, 5.0, Vector2(20, 5))
+
+	func _process(delta: float) -> void:
+		t += delta
+		charge = minf(1.0, charge + delta / RELOAD)
+		_hit_flash = maxf(0.0, _hit_flash - delta * 4.0)
+		queue_redraw()
+
+	func _draw() -> void:
+		var ok := ready_now()
+		if not U.spr(self, "extinguisher", Vector2(0, -34), 1.0, 0.0, Color(1, 1, 1) if ok else Color(0.6, 0.6, 0.65)):
+			draw_rect(Rect2(-13, -58, 26, 58), Color(0.75, 0.12, 0.1) if ok else Color(0.4, 0.2, 0.2))
+			draw_rect(Rect2(-13, -58, 26, 58), M_LINE, false, 2.0)
+			draw_rect(Rect2(-9, -54, 6, 48), Color(1, 0.5, 0.45, 0.6))
+			draw_rect(Rect2(-6, -68, 12, 10), Color(0.15, 0.15, 0.17))
+			draw_line(Vector2(6, -64), Vector2(18, -50), Color(0.1, 0.1, 0.1), 3.0)
+			draw_rect(Rect2(-10, -36, 20, 12), Color(0.95, 0.95, 0.9))
+			U.text(self, Vector2(-10, -26), "CO2", 9, Color(0.1, 0.1, 0.12), 20, HORIZONTAL_ALIGNMENT_CENTER)
+		if _hit_flash > 0.0:
+			draw_rect(Rect2(-15, -70, 30, 70), Color(1, 1, 1, 0.5 * _hit_flash))
+		# indicador de carga
+		draw_rect(Rect2(-18, 6, 36, 5), Color(0, 0, 0, 0.7))
+		draw_rect(Rect2(-17, 7, 34 * charge, 3), ICE if ok else Color(0.4, 0.6, 0.8))
+		if ok:
+			var y := -88.0 + sin(t * 5.0) * 3.0
+			U.text(self, Vector2(-60, y), "¡GOLPÉAME!", 11, Color(ICE, 0.6 + 0.4 * sin(t * 6.0)), 120, HORIZONTAL_ALIGNMENT_CENTER)
+
+
+class Canister extends Node2D:
+	var boss: Node2D
+	var from := Vector2.ZERO
+	var to := Vector2.ZERO
+	var time := 0.55
+	var t := 0.0
+
+	func _ready() -> void:
+		z_index = 8
+		global_position = from
+
+	func _process(delta: float) -> void:
+		t += delta
+		var k := clampf(t / time, 0.0, 1.0)
+		global_position = from.lerp(to, k) + Vector2(0, -sin(k * PI) * 120.0)
+		if k >= 1.0:
+			var cl := FrostCloud.new()
+			cl.boss = boss
+			get_parent().add_child(cl)
+			cl.global_position = to
+			queue_free()
+			return
+		queue_redraw()
+
+	func _draw() -> void:
+		draw_set_transform(Vector2.ZERO, t * 14.0)
+		draw_rect(Rect2(-6, -10, 12, 20), Color(0.85, 0.9, 0.95))
+		draw_rect(Rect2(-6, -10, 12, 20), M_LINE, false, 1.5)
+		draw_set_transform(Vector2.ZERO)
+		draw_circle(Vector2(0, 0), 10, Color(ICE, 0.25))
+
+
+## Nube de CO2: si el boss está dentro (o entra mientras dura) se congela.
+class FrostCloud extends Node2D:
+	var boss: Node2D
+	var r := 125.0
+	var life := 2.2
+	var t := 0.0
+	var _done := false
+
+	func _ready() -> void:
+		z_index = 9
+		Epic.ring(get_parent(), global_position, ICE, r * 1.3, 0.45, 10.0)
+		Epic.burst(get_parent(), global_position, Color(0.85, 0.95, 1.0), 30, 300.0, 0.3, 0.8)
+
+	func _process(delta: float) -> void:
+		t += delta
+		if not _done and is_instance_valid(boss) and boss.has_method("try_freeze"):
+			var d: Vector2 = boss.global_position - global_position
+			if Vector2(d.x, d.y * 2.0).length() < r + 30.0:
+				if bool(boss.call("try_freeze")):
+					_done = true
+		if t > life:
+			queue_free()
+		queue_redraw()
+
+	func _draw() -> void:
+		var a := clampf(minf(t / 0.15, (life - t) / 0.5), 0.0, 1.0)
+		for i in 10:
+			var an := TAU * i / 10.0 + t * 0.6
+			var rr := r * (0.55 + 0.1 * sin(t * 3.0 + i))
+			draw_circle(Vector2(cos(an) * rr * 0.7, sin(an) * rr * 0.32 - 18.0), r * 0.4, Color(0.85, 0.95, 1.0, 0.32 * a))
+		U.ell_line(self, Vector2.ZERO, Vector2(r, r * 0.5), Color(ICE, 0.6 * a), 2.0)
+
+
+# ====================================================================================
+# GOTAS: memoria que se le escapa. Vuelven a él para curarlo si no las destruyes.
+# ====================================================================================
+
+class Droplet extends Node2D:
+	var boss: Node2D
+	var vel := Vector2.ZERO
+	var t := 0.0
+	var _dead := false
+	const SPEED := 70.0
+	const DELAY := 0.8
+
+	func _ready() -> void:
+		z_index = 1
+		add_to_group("leak_drop")
+		U.add_hurtbox(self, Vector2(26, 20), Vector2(0, -6))
+
+	func take_hit(_a: int, _f: Vector2) -> void:
+		pop(true)
+
+	func pop(by_player: bool) -> void:
+		if _dead:
+			return
+		_dead = true
+		remove_from_group("leak_drop")
+		if by_player:
+			Epic.burst(get_parent(), global_position, M_SHINE, 8, 160.0)
+			Epic.word(get_parent(), global_position + Vector2(0, -20), "LIBERADA", Color(0.7, 1.0, 0.8), 14, 0.6)
+		queue_free()
+
+	func _process(delta: float) -> void:
+		t += delta
+		queue_redraw()
+		if _dead:
+			return
+		if t < DELAY:
+			global_position += vel * delta
+			vel *= 0.9
+			return
+		for p in get_tree().get_nodes_in_group("player"):
+			if is_instance_valid(p) and not bool(p.get("coop_ko")) and (p as Node2D).global_position.distance_to(global_position) < 26.0:
+				pop(true)
+				return
+		if not is_instance_valid(boss) or str(boss.get("state")) == "dead":
+			pop(false)
+			return
+		var to: Vector2 = boss.global_position - global_position
+		if to.length() < 24.0:
+			if boss.has_method("absorb_drop"):
+				boss.call("absorb_drop")
+			pop(false)
+			return
+		global_position += to.normalized() * SPEED * delta
+
+	func _draw() -> void:
+		var w := 9.0 + sin(t * 10.0) * 2.0
+		U.ell(self, Vector2.ZERO, Vector2(w + 3, 5), M_LINE)
+		U.ell(self, Vector2(0, -1), Vector2(w, 4), M_MID)
+		U.ell(self, Vector2(-2, -2), Vector2(w * 0.4, 1.6), M_SHINE)
+
+
+# ====================================================================================
+# CUERPO DEL BOSS (provisional por código): figura humanoide de metal líquido
+# ====================================================================================
+
+## Formas: "base" (sin copiar nada), "heroe", "agente", "campeon", "aguijon", "vengador", "bio", "legend" (final).
+class Body extends Node2D:
+	var form := "base"
+	var melt := 0.0          ## 0 de pie, 1 charco
+	var glow := 0.0          ## brillo blanco (transformación)
+	var frozen := 0.0        ## 0..1 congelado (azul, con escarcha)
+	var arm_r := 0.15        ## ángulo del brazo derecho (0 = abajo)
+	var arm_l := -0.15
+	var lean := 0.0
+	var walk := 0.0
+	var mood := 0            ## 0 normal, 1 ataque (ojos rojos), 2 dolor
+	var invisible := 0.0     ## velo: 1 = casi transparente
+	var shield_up := 0.0     ## resplandor: domo de gema
+	var weapon_out := true
+	var t := 0.0
+	var scale_k := 1.0
+
+	func _process(delta: float) -> void:
+		t += delta
+		queue_redraw()
+
+	func hand_r() -> Vector2:
+		return Vector2(26, -118) + Vector2(0, 46).rotated(-arm_r) * scale_k
+
+	func hand_l() -> Vector2:
+		return Vector2(-26, -118) + Vector2(0, 46).rotated(-arm_l) * scale_k
+
+	func _draw() -> void:
+		var a := 1.0 - 0.85 * invisible
+		var tint := Color(1, 1, 1, a)
+		var fz := frozen
+		# sprite de grokbot si existe: boss_leak_<forma>_<pose>
+		if melt < 0.5 and U.spr(self, "%s_%s" % [form, ("walk_%d" % (int(t * 6.0) % 2)) if walk > 0.2 else "idle_0"], Vector2(0, -100), scale_k, 0.0, Color(1, 1, 1, a).lerp(ICE, fz * 0.6)):
+			_overlays(a)
+			return
+		var stand := 1.0 - melt
+		# charco base (siempre un poco)
+		var pw := 34.0 + 50.0 * melt
+		U.ell(self, Vector2(0, 0), Vector2(pw + 4, 9 + 4 * melt), Color(M_LINE, a))
+		U.ell(self, Vector2(0, -1), Vector2(pw, 7 + 3 * melt), Color(M_MID.lerp(ICE, fz * 0.7), a))
+		U.ell(self, Vector2(-pw * 0.3, -3), Vector2(pw * 0.35, 2.5), Color(M_SHINE, a * 0.8))
+		if stand <= 0.02:
+			_overlays(a)
+			return
+		draw_set_transform(Vector2(0, 0), 0.0, Vector2(scale_k * (1.0 + melt * 0.6), scale_k * stand))
+		var bob := sin(t * 2.2) * 1.5
+		var step := sin(t * 10.0) * 6.0 * walk
+		var sk := lean * 18.0
+		# piernas
+		U.metal(self, PackedVector2Array([Vector2(-16 + step, 0), Vector2(-4 + step, 0), Vector2(-4 + sk * 0.3, -62), Vector2(-17 + sk * 0.3, -62)]), tint, fz)
+		U.metal(self, PackedVector2Array([Vector2(4 - step, 0), Vector2(16 - step, 0), Vector2(17 + sk * 0.3, -62), Vector2(4 + sk * 0.3, -62)]), tint, fz)
+		# torso (más ancho en la forma legendaria)
+		var bw := 30.0 if form != "legend" else 40.0
+		var top := -128.0 + bob
+		U.metal(self, PackedVector2Array([Vector2(-20 + sk * 0.4, -60), Vector2(20 + sk * 0.4, -60), Vector2(bw + sk, top), Vector2(-bw + sk, top)]), tint, fz)
+		# pecho: líneas de ondas del metal
+		for i in 3:
+			var yy := -80.0 - i * 14.0 + sin(t * 3.0 + i) * 2.0
+			draw_line(Vector2(-12 + sk * 0.6, yy), Vector2(12 + sk * 0.6, yy - 3), Color(M_SHINE, 0.35 * a), 1.5)
+		# capa / accesorios detrás de los brazos
+		_accessory_back(sk, top, a)
+		# brazos
+		var sh_l := Vector2(-bw + 4 + sk, top + 8)
+		var sh_r := Vector2(bw - 4 + sk, top + 8)
+		_arm(sh_l, arm_l, tint, fz, false)
+		_arm(sh_r, arm_r, tint, fz, true)
+		# cabeza sin rostro con dos ojos rendija
+		var hc := Vector2(sk * 1.1, top - 20)
+		draw_circle(hc, 19, Color(M_LINE, a))
+		draw_circle(hc, 17, Color(M_MID.lerp(ICE, fz * 0.7), a))
+		draw_circle(hc + Vector2(-5, -6), 8, Color(M_LIGHT, a * 0.8))
+		draw_circle(hc + Vector2(-7, -8), 3, Color(M_SHINE, a))
+		var eye := Color(1, 0.2, 0.15, a) if mood == 1 else Color(0.85, 0.9, 1.0, a)
+		draw_line(hc + Vector2(-9, 1), hc + Vector2(-2, 2), eye, 2.5)
+		draw_line(hc + Vector2(2, 2), hc + Vector2(9, 1), eye, 2.5)
+		_accessory_head(hc, a)
+		draw_set_transform(Vector2.ZERO)
+		_overlays(a)
+
+	func _arm(sh: Vector2, rot: float, tint: Color, fz: float, right: bool) -> void:
+		var dir := Vector2(0, 1).rotated(-rot)
+		var hand := sh + dir * 46.0
+		var n := dir.orthogonal() * 7.0
+		U.metal(self, PackedVector2Array([sh + n, sh - n, hand - n * 0.8, hand + n * 0.8]), tint, fz)
+		var big := form == "legend"
+		draw_circle(hand, 9.0 if not big else 13.0, Color(M_MID.lerp(ICE, fz * 0.7), tint.a))
+		draw_circle(hand + Vector2(-2, -2), 3.0, Color(M_SHINE, tint.a))
+		if weapon_out:
+			_weapon(hand, dir, right, tint.a)
+
+	## Armas copiadas, todas del mismo metal gris (homenajes reconocibles por la forma, sin marcas).
+	func _weapon(hand: Vector2, dir: Vector2, right: bool, a: float) -> void:
+		var n := dir.orthogonal()
+		var mcol := Color(M_LIGHT, a)
+		match form:
+			"heroe":
+				if right:   # espada de hoja ancha con guarda
+					draw_line(hand - n * 10.0, hand + n * 10.0, Color(M_DARK, a), 5.0)
+					var tip := hand + dir * 58.0
+					draw_colored_polygon(PackedVector2Array([hand + n * 5.0, tip + n * 1.0, tip + dir * 8.0, tip - n * 1.0, hand - n * 5.0]), mcol)
+					draw_line(hand + dir * 6.0, tip, Color(M_SHINE, a), 1.5)
+				else:       # escudo alargado con un triángulo en relieve
+					var c := hand + dir * 6.0
+					var pts := PackedVector2Array([c + Vector2(-16, -18), c + Vector2(16, -18), c + Vector2(14, 10), c + Vector2(0, 24), c + Vector2(-14, 10)])
+					U.metal(self, pts, Color(1, 1, 1, a))
+					draw_colored_polygon(PackedVector2Array([c + Vector2(0, -10), c + Vector2(7, 2), c + Vector2(-7, 2)]), Color(M_SHINE, a))
+			"agente":
+				if right:   # cuchillo
+					draw_colored_polygon(PackedVector2Array([hand + n * 4.0, hand + dir * 26.0, hand - n * 4.0]), mcol)
+				else:       # pistola larga / rifle
+					draw_line(hand, hand + dir.rotated(-1.2) * 40.0, Color(M_DARK, a), 7.0)
+					draw_line(hand, hand + dir.rotated(-1.2) * 40.0, mcol, 3.0)
+			"campeon":
+				if right:   # varita con esfera de luz
+					draw_line(hand, hand + dir * 40.0, mcol, 4.0)
+					draw_circle(hand + dir * 44.0, 8, Color(1, 1, 0.85, a))
+					draw_circle(hand + dir * 44.0, 13, Color(1, 0.95, 0.6, 0.3 * a))
+				else:       # kama / kunai corto
+					draw_line(hand, hand + dir * 18.0, Color(M_DARK, a), 3.0)
+					draw_arc(hand + dir * 22.0, 10, dir.angle() - 1.6, dir.angle() + 0.4, 10, mcol, 3.0)
+			"aguijon":
+				if right:   # aguja larga con hilo
+					draw_line(hand - dir * 10.0, hand + dir * 62.0, mcol, 3.0)
+					draw_line(hand - dir * 10.0, hand - dir * 10.0 + n * 14.0, Color(0.9, 0.9, 0.95, 0.7 * a), 1.0)
+				else:       # clavo corto (espada de hoja roma)
+					draw_line(hand, hand + dir * 34.0, mcol, 6.0)
+					draw_line(hand - n * 6.0, hand + n * 6.0, Color(M_DARK, a), 3.0)
+			"vengador":
+				if right:   # martillo
+					draw_line(hand, hand + dir * 20.0, Color(M_DARK, a), 4.0)
+					var hc := hand + dir * 24.0
+					U.metal(self, PackedVector2Array([hc - n * 14.0 - dir * 8.0, hc + n * 14.0 - dir * 8.0, hc + n * 14.0 + dir * 10.0, hc - n * 14.0 + dir * 10.0]), Color(1, 1, 1, a))
+				else:       # escudo redondo con estrella
+					draw_circle(hand, 20, Color(M_LINE, a))
+					draw_circle(hand, 18, Color(M_MID, a))
+					draw_circle(hand, 12, Color(M_LIGHT, a))
+					U.star(self, hand, 6, Color(M_SHINE, a), 0.0)
+			"bio":
+				if right:   # garra enorme
+					for i in 3:
+						var off := n * (i - 1) * 7.0
+						draw_line(hand + off, hand + off + dir.rotated((i - 1) * 0.2) * 34.0, mcol, 3.0)
+				else:       # lanzacohetes al hombro
+					var base := hand + Vector2(0, -36)
+					draw_rect(Rect2(base + Vector2(-26, -8), Vector2(44, 16)), Color(M_DARK, a))
+					draw_rect(Rect2(base + Vector2(-24, -6), Vector2(40, 12)), mcol)
+					draw_circle(base + Vector2(18, 0), 6, Color(M_LINE, a))
+			"legend":
+				pass
+
+	func _accessory_back(sk: float, top: float, a: float) -> void:
+		match form:
+			"vengador":   # capa
+				var pts := PackedVector2Array([Vector2(-26 + sk, top + 4), Vector2(26 + sk, top + 4), Vector2(36 + sk * 0.5, -10), Vector2(-36 + sk * 0.5, -10)])
+				draw_colored_polygon(pts, Color(M_DARK.lerp(M_MID, 0.3), a))
+			"bio":        # tentáculos que salen de la espalda
+				for i in 3:
+					var base := Vector2(-14 + i * 14 + sk, top + 12)
+					var tip := base + Vector2((i - 1) * 30 + sin(t * 3.0 + i) * 8.0, -40 - i * 6)
+					draw_line(base, tip, Color(M_MID, a), 6.0)
+					draw_line(base, tip, Color(M_SHINE, a * 0.6), 1.5)
+			"campeon":    # gemas flotando alrededor
+				for i in 3:
+					var an := t * 1.5 + TAU * i / 3.0
+					var p := Vector2(cos(an) * 42.0 + sk, top - 10 + sin(an) * 12.0)
+					draw_colored_polygon(PackedVector2Array([p + Vector2(0, -7), p + Vector2(5, 0), p + Vector2(0, 7), p + Vector2(-5, 0)]), Color(M_SHINE, a))
+			"legend":     # aura de llamas plateadas
+				for i in 12:
+					var an2 := TAU * i / 12.0
+					var h := 60.0 + 30.0 * sin(t * 9.0 + i * 1.7)
+					var b := Vector2(cos(an2) * 36.0, -70.0 + sin(an2) * 20.0)
+					draw_colored_polygon(PackedVector2Array([b + Vector2(-8, 20), b + Vector2(8, 20), b + Vector2(0, -h)]), Color(0.85, 0.9, 1.0, 0.25 * a))
+
+	func _accessory_head(hc: Vector2, a: float) -> void:
+		match form:
+			"heroe":      # gorro largo puntiagudo hacia atrás
+				draw_colored_polygon(PackedVector2Array([hc + Vector2(-17, -6), hc + Vector2(15, -10), hc + Vector2(-34, 18)]), Color(M_MID, a))
+				draw_line(hc + Vector2(-16, -6), hc + Vector2(14, -10), Color(M_LINE, a), 2.0)
+			"agente":     # coleta / visor
+				draw_line(hc + Vector2(-12, -10), hc + Vector2(-30, 6 + sin(t * 4.0) * 3.0), Color(M_MID, a), 6.0)
+				draw_line(hc + Vector2(-10, 1), hc + Vector2(10, 1), Color(0.6, 0.9, 1.0, a * 0.8), 4.0)
+			"campeon":    # capucha con máscara baja
+				draw_arc(hc, 20, PI * 1.05, PI * 1.95, 14, Color(M_DARK, a), 5.0)
+			"aguijon":    # máscara con dos cuernos curvos
+				draw_colored_polygon(PackedVector2Array([hc + Vector2(-10, -14), hc + Vector2(-16, -44), hc + Vector2(-4, -16)]), Color(M_LIGHT, a))
+				draw_colored_polygon(PackedVector2Array([hc + Vector2(10, -14), hc + Vector2(16, -44), hc + Vector2(4, -16)]), Color(M_LIGHT, a))
+			"vengador":   # casco alado
+				draw_colored_polygon(PackedVector2Array([hc + Vector2(-16, -6), hc + Vector2(-30, -22), hc + Vector2(-14, -14)]), Color(M_LIGHT, a))
+				draw_colored_polygon(PackedVector2Array([hc + Vector2(16, -6), hc + Vector2(30, -22), hc + Vector2(14, -14)]), Color(M_LIGHT, a))
+			"bio":        # cabeza deforme con un ojo grande
+				draw_circle(hc + Vector2(8, -10), 9, Color(M_MID, a))
+				draw_circle(hc + Vector2(8, -10), 4, Color(1, 0.25, 0.2, a))
+			"legend":     # pelo en punta
+				for i in 5:
+					var x := -14.0 + i * 7.0
+					draw_colored_polygon(PackedVector2Array([hc + Vector2(x - 5, -10), hc + Vector2(x + 5, -10), hc + Vector2(x * 1.6, -40 - (i % 2) * 8)]), Color(M_LIGHT, a))
+
+	func _overlays(a: float) -> void:
+		if glow > 0.0:
+			U.ell(self, Vector2(0, -80 * (1.0 - melt)), Vector2(60, 90 * (1.0 - melt * 0.8)), Color(1, 1, 1, 0.45 * glow))
+			draw_circle(Vector2(0, -80 * (1.0 - melt)), 30 + 30 * glow, Color(1, 1, 1, 0.25 * glow))
+		if frozen > 0.0:
+			for i in 6:
+				var p := Vector2(-24 + i * 10, -20 - (i * 37 % 120))
+				draw_colored_polygon(PackedVector2Array([p, p + Vector2(6, -12), p + Vector2(12, 0)]), Color(0.9, 0.97, 1.0, 0.8 * frozen))
+			U.text(self, Vector2(-60, -170), "CONGELADO", 13, Color(ICE, frozen), 120, HORIZONTAL_ALIGNMENT_CENTER)
+		if shield_up > 0.0:
+			U.ell(self, Vector2(0, -80), Vector2(70, 100), Color(0.75, 0.95, 1.0, 0.15 * shield_up))
+			U.ell_line(self, Vector2(0, -80), Vector2(70, 100), Color(0.9, 1.0, 1.0, 0.8 * shield_up), 3.0)
+			for i in 6:
+				var an := t * 2.0 + TAU * i / 6.0
+				var p2 := Vector2(0, -80) + Vector2(cos(an) * 70.0, sin(an) * 100.0)
+				U.star(self, p2, 7, Color(1, 1, 1, shield_up), t)
+
+
+# ====================================================================================
+# TRANSFORMACIÓN: el metal fluye por el piso en espiral y vuelve a subir
+# ====================================================================================
+
+class FlowTrail extends Node2D:
+	var pts: Array = []
+	var t := 0.0
+	var life := 1.6
+
+	func _ready() -> void:
+		z_index = -1
+
+	func add(p: Vector2) -> void:
+		pts.append([p, t])
+
+	func _process(delta: float) -> void:
+		t += delta
+		if t > life + 2.0:
+			queue_free()
+		queue_redraw()
+
+	func _draw() -> void:
+		for e in pts:
+			var age: float = t - float(e[1])
+			var a := clampf(1.0 - age / 0.9, 0.0, 1.0)
+			if a <= 0.0:
+				continue
+			var p: Vector2 = e[0] - global_position
+			U.ell(self, p, Vector2(16, 6) * (0.6 + 0.4 * a), Color(M_MID, 0.8 * a))
+			U.ell(self, p + Vector2(-3, -1), Vector2(6, 2), Color(M_SHINE, 0.7 * a))
+
+
+# ====================================================================================
+# FINAL: choque de puños, la dimensión se rompe, lluvia de polvo estelar
+# ====================================================================================
+
+## Grietas de la dimensión dibujadas sobre la pantalla. `level` sube con cada choque (0..5).
+class DimensionRift extends CanvasLayer:
+	var level := 0.0
+	var t := 0.0
+	var _c: Control
+	var _cracks: Array = []   # [puntos (PackedVector2Array), color del borde]
+	var _shards: Array = []   # [polígono, velocidad, giro]
+
+	func _ready() -> void:
+		layer = 4
+		_c = Control.new()
+		_c.size = Vector2(1280, 720)
+		_c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_c.draw.connect(_paint)
+		add_child(_c)
+
+	## Agrega grietas que salen de `at` (coordenadas de pantalla).
+	func crack(at: Vector2, n: int = 4) -> void:
+		for i in n:
+			var a := randf() * TAU
+			var pts := PackedVector2Array([at])
+			var p := at
+			for j in randi_range(5, 9):
+				a += randf_range(-0.6, 0.6)
+				p += Vector2(cos(a), sin(a)) * randf_range(40, 110)
+				pts.append(p)
+			_cracks.append([pts, [Color(0.55, 0.85, 1.0), Color(0.6, 1.0, 0.6), Color(0.85, 0.6, 1.0)][randi() % 3]])
+		level += 1.0
+
+	## Rompe todo: la pantalla se parte en pedazos que se caen (ver VoidRealm detrás).
+	func shatter() -> void:
+		for i in 26:
+			var c := Vector2(randf_range(0, 1280), randf_range(0, 720))
+			var poly := PackedVector2Array()
+			for j in 5:
+				var a := TAU * j / 5.0 + randf_range(-0.3, 0.3)
+				poly.append(c + Vector2(cos(a), sin(a)) * randf_range(40, 110))
+			_shards.append([poly, Vector2(randf_range(-120, 120), randf_range(-60, 40)), randf_range(-2, 2), c])
+		_cracks.clear()
+		level = 6.0
+
+	func _process(delta: float) -> void:
+		t += delta
+		for s in _shards:
+			s[1] = (s[1] as Vector2) + Vector2(0, 600.0 * delta)
+			var off: Vector2 = s[1] * delta
+			var poly: PackedVector2Array = s[0]
+			for i in poly.size():
+				poly[i] += off
+			s[0] = poly
+		_c.queue_redraw()
+
+	func _paint() -> void:
+		for cr in _cracks:
+			var pts: PackedVector2Array = cr[0]
+			var col: Color = cr[1]
+			_c.draw_polyline(pts, Color(col, 0.35 + 0.2 * sin(t * 12.0)), 9.0)
+			_c.draw_polyline(pts, Color(0, 0, 0, 0.95), 4.0)
+			_c.draw_polyline(pts, Color(1, 1, 1, 0.8), 1.0)
+		for s in _shards:
+			var poly2: PackedVector2Array = s[0]
+			_c.draw_colored_polygon(poly2, Color(0.55, 0.6, 0.7, 0.85))
+			var closed := poly2.duplicate()
+			closed.append(poly2[0])
+			_c.draw_polyline(closed, Color(1, 1, 1, 0.9), 2.0)
+
+
+## La dimensión rota: fondo negro con estrellas, rayos verdes/azules y rocas flotando. Tapa la arena.
+class VoidRealm extends Node2D:
+	var arena: Rect2
+	var k := 0.0
+	var t := 0.0
+	var _stars: Array = []
+	var _rocks: Array = []
+
+	func _ready() -> void:
+		z_index = -9
+		for i in 160:
+			_stars.append([Vector2(randf_range(arena.position.x - 300, arena.end.x + 300), randf_range(arena.position.y - 300, arena.end.y + 200)), randf_range(1.0, 2.6), randf() * TAU])
+		for i in 9:
+			_rocks.append([Vector2(randf_range(arena.position.x, arena.end.x), randf_range(arena.position.y - 120, arena.end.y)), randf_range(18, 46), randf() * TAU])
+
+	func _process(delta: float) -> void:
+		t += delta
+		queue_redraw()
+
+	func _draw() -> void:
+		if k <= 0.0:
+			return
+		draw_rect(arena.grow(500.0), Color(0.02, 0.01, 0.05, k))
+		for s in _stars:
+			draw_circle(s[0], float(s[1]) * (0.7 + 0.3 * sin(t * 3.0 + float(s[2]))), Color(0.9, 0.9, 1.0, k))
+		for i in 3:
+			var x := arena.position.x + fmod(t * 240.0 + i * 420.0, arena.size.x + 400.0) - 200.0
+			if fmod(t + i * 0.37, 1.2) < 0.16:
+				U.zig(self, Vector2(x, arena.position.y - 300), Vector2(x + 120, arena.end.y + 100), Color([Color(0.5, 1.0, 0.6), Color(0.5, 0.8, 1.0), Color(0.8, 0.6, 1.0)][i], 0.8 * k), 4.0, int(t * 10.0) + i, 40.0)
+		for r in _rocks:
+			var p: Vector2 = r[0] + Vector2(0, sin(t * 0.8 + float(r[2])) * 10.0)
+			var rr: float = r[1]
+			draw_colored_polygon(PackedVector2Array([p + Vector2(-rr, 0), p + Vector2(-rr * 0.4, -rr * 0.7), p + Vector2(rr * 0.6, -rr * 0.5), p + Vector2(rr, rr * 0.2), p + Vector2(0, rr * 0.5)]), Color(0.22, 0.2, 0.28, k))
+		# el piso queda como una plataforma flotando en el vacío
+		U.ell(self, arena.get_center() + Vector2(0, 60), Vector2(arena.size.x * 0.42, arena.size.y * 0.32), Color(0.18, 0.18, 0.24, k * 0.95))
+		U.ell_line(self, arena.get_center() + Vector2(0, 60), Vector2(arena.size.x * 0.42, arena.size.y * 0.32), Color(0.6, 0.8, 1.0, 0.5 * k), 3.0)
+
+
+## Puño gigante de metal que choca con el golpe del jugador.
+class Fist extends Node2D:
+	var dir := Vector2.DOWN
+	var reach := 0.0         ## 0 recogido, 1 extendido
+	var glow := 0.0
+	var t := 0.0
+
+	func _ready() -> void:
+		z_index = 5
+
+	func _process(delta: float) -> void:
+		t += delta
+		queue_redraw()
+
+	func _draw() -> void:
+		var tip := dir * (20.0 + 90.0 * reach)
+		var n := dir.orthogonal()
+		U.metal(self, PackedVector2Array([n * 12.0, tip + n * 16.0, tip - n * 16.0, -n * 12.0]))
+		var c := tip + dir * 18.0
+		draw_circle(c, 28, M_LINE)
+		draw_circle(c, 26, M_MID)
+		draw_circle(c + Vector2(-6, -6), 12, M_LIGHT)
+		for i in 4:
+			var kp := c + dir * 14.0 + n * (i - 1.5) * 11.0
+			draw_circle(kp, 5, M_SHINE)
+		if glow > 0.0:
+			draw_circle(c, 40 + 20 * glow, Color(0.85, 0.9, 1.0, 0.35 * glow))
+
+
+## Choque: dos energías que se empujan en el punto de contacto (plata del boss vs color del jugador).
+class ClashFx extends Node2D:
+	var col_a := Color(0.85, 0.9, 1.0)
+	var col_b := Color(0.4, 0.75, 1.0)
+	var t := 0.0
+	var life := 0.7
+
+	func _ready() -> void:
+		z_index = 11
+
+	func _process(delta: float) -> void:
+		t += delta
+		if t > life:
+			queue_free()
+		queue_redraw()
+
+	func _draw() -> void:
+		var k := t / life
+		var a := 1.0 - k
+		for i in 14:
+			var an := TAU * i / 14.0 + t * 3.0
+			var l := 60.0 + 140.0 * k + 30.0 * sin(i * 7.0)
+			draw_line(Vector2.ZERO, Vector2(cos(an), sin(an)) * l, Color(col_a if i % 2 == 0 else col_b, a), 4.0)
+		draw_circle(Vector2.ZERO, 40.0 * (1.0 - k * 0.5), Color(1, 1, 1, a))
+		draw_arc(Vector2.ZERO, 30 + 200 * k, 0, TAU, 40, Color(col_b, a), 6.0)
+
+
+## Lluvia de polvo estelar (homenaje): cientos de destellos plateados que caen sobre `target`.
+class StarRain extends Node2D:
+	var target := Vector2.ZERO
+	var from := Vector2.ZERO
+	var rate := 40.0
+	var on := true
+	var t := 0.0
+	var _p: Array = []   # [pos, vel, hue]
+	var _acc := 0.0
+	var blocked := false     ## true = rebotan en el bloqueo (chispas)
+
+	func _ready() -> void:
+		z_index = 12
+
+	func _process(delta: float) -> void:
+		t += delta
+		if on:
+			_acc += delta * rate
+			while _acc >= 1.0:
+				_acc -= 1.0
+				var start := from + Vector2(randf_range(-60, 60), randf_range(-30, 30))
+				var aim := target + Vector2(randf_range(-70, 70), randf_range(-40, 30))
+				_p.append([start, (aim - start).normalized() * randf_range(700, 1000), randf()])
+		var i := 0
+		while i < _p.size():
+			var e: Array = _p[i]
+			e[0] = (e[0] as Vector2) + (e[1] as Vector2) * delta
+			if (e[0] as Vector2).distance_to(target) < 50.0 or (e[0] as Vector2).y > target.y + 60.0:
+				if blocked and randf() < 0.4:
+					Epic.burst(get_parent(), e[0], Color(0.9, 0.95, 1.0), 3, 200.0, 0.8, 0.3)
+				_p.remove_at(i)
+				continue
+			i += 1
+		if not on and _p.is_empty():
+			queue_free()
+		queue_redraw()
+
+	func _draw() -> void:
+		for e in _p:
+			var p: Vector2 = e[0] - global_position
+			var v: Vector2 = e[1]
+			var col := Color.from_hsv(0.55 + 0.25 * float(e[2]), 0.25, 1.0)
+			draw_line(p - v.normalized() * 26.0, p, Color(col, 0.4), 5.0)
+			U.star(self, p, 7, col, t * 8.0 + float(e[2]) * 6.0)
+
+
+## Domo verde de Sudo que frena la lluvia (sudo: permiso denegado).
+class SudoShield extends Node2D:
+	var k := 0.0
+	var t := 0.0
+
+	func _ready() -> void:
+		z_index = 13
+
+	func _process(delta: float) -> void:
+		t += delta
+		queue_redraw()
+
+	func _draw() -> void:
+		if k <= 0.0:
+			return
+		U.ell(self, Vector2(0, -40), Vector2(110, 120) * k, Color(0.3, 1.0, 0.6, 0.14))
+		U.ell_line(self, Vector2(0, -40), Vector2(110, 120) * k, Color(0.5, 1.0, 0.7, 0.85), 4.0)
+		for i in 8:
+			var y := -150.0 + i * 30.0 + fmod(t * 40.0, 30.0)
+			U.text(self, Vector2(-100 * k, y), ["sudo", "chmod 000", "rm -rf", "deny", "403", "kill -9", "root", "#"][i], 10, Color(0.6, 1.0, 0.75, 0.5 * k))
+
+
+## SUDO como aliado en la arena: usa sus poses (boss_sudo_<pose>) o una figura provisional.
+class SudoAlly extends Node2D:
+	const SCALE := 0.8
+	var pose := "stand"
+	var t := 0.0
+	var _since := 0.0
+	var _last := ""
+	const ANIMS := {
+		"stand": [["stand_0"], 1.0, false], "idle": [["idle_0", "idle_1", "idle_2", "idle_3"], 3.5, true],
+		"halt": [["halt_0"], 1.0, false], "raise": [["raise_0", "raise_1"], 8.0, false],
+		"charge": [["charge_0", "charge_1"], 6.0, true], "invoke": [["invoke_0", "invoke_1"], 5.0, true],
+		"throw": [["throw_0", "throw_1"], 8.0, false], "point": [["point_0", "point_1"], 3.0, true],
+		"thumb": [["thumb_0"], 1.0, false], "talk": [["talk_0", "talk_1"], 4.0, true], "slam": [["slam_0", "slam_1"], 8.0, false],
+		"shout": [["shout_0", "shout_1"], 6.0, true],
+	}
+	const FALLBACK := {"halt": "raise", "charge": "raise", "invoke": "raise", "throw": "point", "thumb": "stand", "talk": "point", "slam": "raise", "shout": "raise"}
+
+	func _ready() -> void:
+		z_index = 3
+		GameFeel.add_shadow(self, Vector2(0, -1), Vector2(30, 8))
+
+	func _process(delta: float) -> void:
+		t += delta
+		queue_redraw()
+
+	func _frame() -> String:
+		var p := pose
+		if p != _last:
+			_last = p
+			_since = t
+		var a: Array = ANIMS.get(p, ANIMS["stand"])
+		if Spr.tex("boss_sudo_" + str(a[0][0])) == null and FALLBACK.has(p):
+			a = ANIMS.get(FALLBACK[p], ANIMS["stand"])
+		var frames: Array = a[0]
+		var i := int((t - _since) * float(a[1]))
+		i = i % frames.size() if bool(a[2]) else mini(i, frames.size() - 1)
+		return str(frames[i])
+
+	func _draw() -> void:
+		var tex := Spr.tex("boss_sudo_" + _frame())
+		if tex:
+			var sz := tex.get_size() * SCALE
+			draw_texture_rect(tex, Rect2(Vector2(-sz.x * 0.5, -sz.y), sz), false)
+			return
+		draw_rect(Rect2(-14, -60, 12, 60), Color(0.91, 0.89, 0.81))
+		draw_rect(Rect2(2, -60, 12, 60), Color(0.91, 0.89, 0.81))
+		draw_rect(Rect2(-22, -118, 44, 60), Color(0.09, 0.09, 0.1))
+		U.text(self, Vector2(-20, -90), "CLUB IA", 8, Color(0.5, 1.0, 0.7), 40, HORIZONTAL_ALIGNMENT_CENTER)
+		draw_circle(Vector2(0, -136), 19, Color(0.79, 0.6, 0.46))
+		draw_rect(Rect2(-16, -134, 32, 16), Color(0.1, 0.075, 0.065))
+		if pose in ["raise", "halt", "charge", "invoke", "shout"]:
+			draw_line(Vector2(20, -112), Vector2(30, -160), Color(0.09, 0.09, 0.1), 9.0)
+
+
+## Astro pequeño (Terra, Luna o Sol) para el Astra y las ayudas de Sudo.
+class Astro extends Node2D:
+	var kind := "terra"
+	var t := 0.0
+	var size := 18.0
+
+	func _ready() -> void:
+		z_index = 10
+		size = float({"terra": 18.0, "luna": 13.0, "sol": 22.0}.get(kind, 16.0))
+
+	func _process(delta: float) -> void:
+		t += delta
+		queue_redraw()
+
+	func _draw() -> void:
+		var i: int = ["terra", "luna", "sol"].find(kind)
+		var tex := Spr.tex("boss_sudo_planets_%d" % maxi(0, i))
+		if tex:
+			var sz := tex.get_size()
+			var k := size * 2.6 / maxf(sz.x, 1.0)
+			draw_set_transform(Vector2.ZERO, t * 0.5, Vector2(k, k))
+			draw_texture(tex, -sz * 0.5)
+			draw_set_transform(Vector2.ZERO)
+			return
+		var col: Color = {"terra": Color(0.25, 0.55, 0.9), "luna": Color(0.85, 0.85, 0.9), "sol": Color(1.0, 0.7, 0.2)}.get(kind, Color.WHITE)
+		draw_circle(Vector2.ZERO, size * 1.6, Color(col, 0.2))
+		draw_circle(Vector2.ZERO, size, col)
+		if kind == "terra":
+			draw_circle(Vector2(-5, -3), size * 0.4, Color(0.3, 0.75, 0.35))
+		draw_circle(Vector2(-size * 0.35, -size * 0.35), size * 0.3, Color(1, 1, 1, 0.5))

@@ -37,6 +37,7 @@ const AMBIENT := {
 	"tex": {"mote": Color(1.0, 0.0, 0.9, 0.85), "move": "glitch", "count": [6, 16, 34], "tint": [Color(0.98, 0.95, 1.0), Color(0.95, 0.85, 1.0)], "vig": Color(0.8, 0.0, 0.75)},
 	"kp": {"mote": Color(1.0, 0.75, 0.3, 0.8), "move": "up", "count": [8, 20, 40], "tint": [Color(1.0, 0.96, 0.9), Color(1.0, 0.85, 0.8)], "vig": Color(0.95, 0.2, 0.1)},
 	"sudo": {"mote": Color(0.55, 1.0, 0.75, 0.6), "move": "drift", "count": [10, 20, 40], "tint": [Color(0.96, 0.94, 1.0), Color(0.85, 0.85, 1.0)], "vig": Color(0.35, 0.2, 0.9)},
+	"leak": {"mote": Color(0.85, 0.9, 1.0, 0.6), "move": "down", "count": [10, 20, 36], "tint": [Color(0.94, 0.96, 1.0), Color(0.85, 0.88, 0.98)], "vig": Color(0.45, 0.5, 0.6)},
 }
 
 

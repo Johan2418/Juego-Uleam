@@ -23,6 +23,7 @@ static func make(kind: String, boss: Node) -> Control:
 		"tex": p = Tex.new()
 		"kp": p = Kp.new()
 		"sudo": p = Sudo.new()
+		"leak": p = Leak.new()
 		_: p = Deadbeef.new()
 	p.boss = boss
 	p.position = Vector2((1280.0 - W) * 0.5, 6)
@@ -952,3 +953,64 @@ class Sudo extends Base:
 			K.text(self, bar.position + Vector2(0, 19), "parry = +tokens  ·  llena = OVERFLOW", 11, Color(1, 1, 1, 0.55), Color(0, 0, 0, 0), HORIZONTAL_ALIGNMENT_CENTER, bar.size.x)
 		draw_rect(bar, Color(0.35, 0.75, 0.55), false, 1.5)
 
+
+
+## MEMORY LEAK: las 3 formas copiadas (la actual resaltada), los dos extintores de CO2 y las gotas sueltas.
+class Leak extends Base:
+	func _theme() -> void:
+		title = "MEMORY LEAK"
+		bar_label = "MEMORIA"
+		enraged_name = "SIN LÍMITE"
+		c_frame = Color(0.12, 0.13, 0.15)
+		c_light = Color(0.7, 0.74, 0.8)
+		c_dark = Color(0.02, 0.02, 0.03)
+		c_accent = Color(0.55, 0.6, 0.68)
+		c_fill = Color(0.72, 0.76, 0.82)
+		c_fill_hi = Color(0.95, 0.97, 1.0)
+		c_back = Color(0.05, 0.05, 0.07)
+		c_mech = Color(0.03, 0.035, 0.045, 0.96)
+		if alive():
+			phase_names = []
+			for i in 3:
+				phase_names.append("Forma %d · %s" % [i + 1, str(boss.call("form_title", i))])
+
+	func _header_extra(r: Rect2) -> void:
+		if not alive():
+			return
+		if float(boss.get("frozen_left")) > 0.0 and str(boss.get("state")) == "frozen":
+			var on := fmod(t, 0.4) < 0.25
+			K.text(self, Vector2(r.end.x - 200, r.position.y + 15), "¡CONGELADO! x2", 12, Color(0.7, 0.9, 1.0) if on else Color.WHITE)
+
+	func _mech(r: Rect2) -> void:
+		if not alive():
+			return
+		var f: Array = boss.get("forms")
+		var x := r.position.x + 6.0
+		K.text(self, Vector2(x, r.position.y + 13), "COPIAS", 10, Color(0.75, 0.8, 0.9), Color(0, 0, 0, 0))
+		for i in 3:
+			var cur := i == phase - 1
+			var box := Rect2(x + 54 + i * 112, r.position.y + 3, 106, r.size.y - 6)
+			draw_rect(box, Color(0.18, 0.2, 0.24) if cur else Color(0.08, 0.09, 0.11))
+			draw_rect(box, Color(0.85, 0.9, 1.0) if cur else Color(0.3, 0.32, 0.36), false, 1.5)
+			var name := str(boss.call("form_title", i)) if i < f.size() else "?"
+			if i > phase - 1:
+				name = "???"
+			K.text(self, box.position + Vector2(0, 19), name, 9 if name.length() > 14 else 11, Color.WHITE if cur else Color(0.6, 0.62, 0.68), Color(0, 0, 0, 0.6), HORIZONTAL_ALIGNMENT_CENTER, box.size.x)
+		# extintores
+		var ex: Array = boss.get("extinguishers")
+		var ex_x := x + 54 + 3 * 112 + 8
+		K.text(self, Vector2(ex_x, r.position.y + 13), "CO2", 10, Color(0.7, 0.9, 1.0), Color(0, 0, 0, 0))
+		for i in ex.size():
+			var e: Node = ex[i]
+			if not is_instance_valid(e):
+				continue
+			var k2 := float(e.get("charge"))
+			var bx := Rect2(ex_x + 30 + i * 26, r.position.y + 4, 20, r.size.y - 8)
+			draw_rect(bx, Color(0.1, 0.1, 0.12))
+			draw_rect(Rect2(bx.position.x, bx.end.y - bx.size.y * k2, bx.size.x, bx.size.y * k2), Color(0.7, 0.9, 1.0) if k2 >= 1.0 else Color(0.35, 0.5, 0.65))
+			draw_rect(bx, Color(0.8, 0.85, 0.9), false, 1.0)
+		# gotas sueltas
+		var drops := boss.get_tree().get_nodes_in_group("leak_drop").size()
+		var gx := ex_x + 92
+		K.text(self, Vector2(gx, r.position.y + 13), "GOTAS", 10, Color(0.75, 0.8, 0.9), Color(0, 0, 0, 0))
+		K.text(self, Vector2(gx, r.position.y + 29), str(drops), 14, Color(1, 0.5, 0.4) if drops > 0 else Color.WHITE, Color(0, 0, 0, 0))

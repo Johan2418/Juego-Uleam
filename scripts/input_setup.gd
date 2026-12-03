@@ -15,6 +15,7 @@ extends RefCounted
 ##   back              Esc                Select (Back/View)
 ##   lock_on           Q / clic central   R3 (clic del stick derecho)   fijar objetivo
 ##   lock_next         Tab                stick derecho a un lado       cambiar de objetivo
+##   help              H                  LT (gatillo izq.) / L3         pedir AYUDA (modo Historia: llama a Sudo)
 
 const MOVE_DEADZONE := 0.25
 
@@ -34,6 +35,7 @@ const ACTIONS := [
 	["back", [KEY_ESCAPE], [JOY_BUTTON_BACK]],
 	["lock_on", [KEY_Q], [JOY_BUTTON_RIGHT_STICK]],
 	["lock_next", [KEY_TAB], []],
+	["help", [KEY_H], [JOY_BUTTON_LEFT_STICK]],
 	["debug_fill_ultimate", [KEY_F1], []],
 	["debug_next_phase", [KEY_F2], []],
 ]
@@ -49,12 +51,12 @@ const STICK := [
 const KEY_LABELS := {
 	"action_primary": "J", "action_secondary": "K", "parry": "L", "roll": "Shift",
 	"ultimate": "Espacio", "interact": "E", "retry": "R", "back": "Esc", "move": "WASD",
-	"lock_on": "Q", "lock_next": "Tab",
+	"lock_on": "Q", "lock_next": "Tab", "help": "H",
 }
 const PAD_LABELS := {
 	"action_primary": "X", "action_secondary": "Y", "parry": "LB", "roll": "B",
 	"ultimate": "RB", "interact": "A", "retry": "Start", "back": "Select", "move": "Stick",
-	"lock_on": "R3", "lock_next": "Stick der.",
+	"lock_on": "R3", "lock_next": "Stick der.", "help": "LT",
 }
 
 
@@ -92,13 +94,21 @@ static func ensure() -> void:
 		if not _has(s[0], jm):
 			InputMap.action_add_event(s[0], jm)
 		InputMap.action_set_deadzone(s[0], MOVE_DEADZONE)
+	# AYUDA también con el gatillo izquierdo (LT es un eje, no un botón)
+	var lt := InputEventJoypadMotion.new()
+	lt.device = -1
+	lt.axis = JOY_AXIS_TRIGGER_LEFT
+	lt.axis_value = 1.0
+	if not _has("help", lt):
+		InputMap.action_add_event("help", lt)
+	InputMap.action_set_deadzone("help", 0.5)
 
 
 ## Multijugador local: acciones propias de cada jugador ("p1_move_left", "p2_parry"...).
 ## device = -1 teclado (+ ratón), >= 0 índice del mando. Las acciones genéricas siguen
 ## respondiendo a cualquier dispositivo (menús, puertas, salón).
 const PLAYER_ACTIONS := ["move_left", "move_right", "move_up", "move_down", "action_primary", "action_secondary",
-	"parry", "roll", "ultimate", "interact", "back", "lock_on", "lock_next", "debug_fill_ultimate"]
+	"parry", "roll", "ultimate", "interact", "back", "lock_on", "lock_next", "help", "debug_fill_ultimate"]
 
 
 static func pa(slot: int, action: String) -> String:
@@ -138,6 +148,12 @@ static func build_player(slot: int, device: int) -> void:
 			jm.axis = st[1] as JoyAxis
 			jm.axis_value = st[2]
 			InputMap.action_add_event(pa(slot, st[0]), jm)
+		var lt := InputEventJoypadMotion.new()
+		lt.device = device
+		lt.axis = JOY_AXIS_TRIGGER_LEFT
+		lt.axis_value = 1.0
+		InputMap.action_add_event(pa(slot, "help"), lt)
+		InputMap.action_set_deadzone(pa(slot, "help"), 0.5)
 	for d in ["move_left", "move_right", "move_up", "move_down"]:
 		InputMap.action_set_deadzone(pa(slot, d), MOVE_DEADZONE)
 

@@ -63,6 +63,7 @@ func _interact() -> void:
 
 func _run() -> void:
 	GameState.mode = "story_open"
+	GameState.story_set("leak_beaten", true)   # que el jefe del lab de cómputo no interrumpa el recorrido
 	Dialogue.auto_choice = 0
 	get_tree().change_scene_to_file("res://scenes/story/fcvt_map.tscn")
 	var map: Node = await _wait_scene("res://scenes/story/fcvt_map.tscn")
