@@ -4,10 +4,13 @@ extends CharacterBody2D
 ## en un ataque de phishing vivo: su luz miente. Pone a prueba la DESCONFIANZA (el leak, los reflejos).
 ## Diseño: docs/superpowers/specs/2026-12-03-boss-phishing-design.md
 ##
-## Fases: 1 PHISHING (escondido en el tanque) · 2 SPEAR PHISHING (nada por la sala inundada) ·
-##        3 WHALING (inflado, sala a oscuras). Señuelos falsos, peceras que lo encandilan y un final
-##        dentro de la ballena llegan en las tareas siguientes; esto es el esqueleto: flota, muerde,
-##        recibe daño, cambia de fase y muere.
+## Fase 1 PHISHING: escondido en el tanque central (solo se ve la luz del señuelo). Asoma para atacar
+##   (mordida desde el tanque, burbujas, latigazo del señuelo) y se queda afuera un momento: esa es la
+##   ventana de daño. Escondido no recibe daño.
+## Fase 2 SPEAR PHISHING: golpea el vidrio dos veces y lo revienta; nada por la sala, que se inunda en 20 s
+##   (con el agua por encima del 30 % los jugadores van al 85 % de velocidad). Mira roja + arpón, embestida.
+## Fase 3 WHALING: (tareas siguientes) inflado y a oscuras.
+## Señuelos falsos, peceras y el final dentro de la ballena llegan en las tareas siguientes.
 ## Sin class_name: cargar con preload.
 
 const GameFeel := preload("res://scripts/combat/game_feel.gd")
@@ -15,6 +18,7 @@ const CoopBoss := preload("res://scripts/combat/coop_boss.gd")
 const BossFx := preload("res://scripts/combat/boss_fx.gd")
 const Fx := preload("res://scripts/combat/boss_phishing_fx.gd")
 const Epic := preload("res://scripts/combat/epic_fx.gd")
+const Barrage := preload("res://scripts/combat/boss_barrage.gd")
 
 signal hp_changed(hp: int, max_hp: int)
 signal phase_changed(phase: int, title: String)
@@ -33,11 +37,34 @@ const PAUSE := [1.1, 0.95, 0.8]
 const POISE := [10, 13, 16]
 const CENTER := Vector2(0, -95)
 
-const NAMES := {"bite": "MORDIDA"}
-## Pose del sprite al soltar cada ataque (boss_phishing_<pose>).
-const ATK_POSE := {"bite": "bite_0"}
+## Ataques de cada fase.
+const POOL := {
+	1: ["peek_bite", "bubbles", "cast"],
+	2: ["bite", "spear", "ram", "bubbles", "cast"],
+	3: ["bite", "spear", "ram", "bubbles"],
+}
+const NAMES := {
+	"bite": "MORDIDA", "peek_bite": "MORDIDA", "bubbles": "BURBUJAS", "cast": "LATIGAZO",
+	"spear": "SPEAR PHISHING", "ram": "EMBESTIDA",
+}
+## Pose del sprite al soltar cada ataque (boss_phishing_<pose>) y al prepararlo.
+const ATK_POSE := {"bite": "bite_0", "peek_bite": "snap_0", "bubbles": "spit_0", "cast": "cast_0", "spear": "snap_0", "ram": "ram_0"}
+const WIND_POSE := {"spear": "spear_0", "cast": "lure_0"}
 const BITE_DMG := 2
 const BITE_REACH := 78.0
+
+## Tanque (fase 1): alto del pez sobre la base según dónde esté.
+const HIDE_HOVER := 55.0
+const PEEK_HOVER := 95.0
+const OUT_HOVER := 115.0
+const SWIM_HOVER := 14.0
+const IN_SQUEEZE := 0.55
+## Fase 1: tiempo asomado (ventana de daño) después de cada ataque.
+const EMERGED_TIME := 2.4
+## Inundación de la fase 2.
+const FLOOD_TIME := 20.0
+const WATER_SLOW := 0.85
+const WATER_SLOW_AT := 0.3
 
 var hp: int = MAX_HP
 var phase: int = 1
@@ -46,12 +73,15 @@ var state: String = "intro"
 var arena_rect: Rect2 = Rect2(-520, -330, 1040, 660)
 var player: CharacterBody2D
 var body: Fx.Body
+var tank: Fx.Tank
 var aquariums: Array = []
 ## Agua de la sala 0..1 (fase 2+).
 var water_level: float = 0.0
 ## Fase 3: luces apagadas.
 var dark: bool = false
 var final_victory: bool = false
+## Fase 1: fuera del tanque (se le puede pegar).
+var emerged: bool = false
 var tank_open: bool = false   ## (el HUD común y la arena lo leen: daño x2)
 var enraged: bool = false     ## (el HUD común lo lee; este jefe no tiene furia)
 
@@ -62,9 +92,14 @@ var _poise := 0
 var _t := 0.0
 var _tweens: Array[Tween] = []
 var _dashing := false
+var _dash_core := false
 var _dash_dmg := BITE_DMG
 var _bubble: Fx.Bubble
 var _victim: Node2D = null
+var _hurt_shape: CollisionShape2D
+var _water: Fx.Water
+var _flood_tw: Tween
+var _wet := {}
 
 
 func _ready() -> void:
@@ -85,12 +120,12 @@ func _ready() -> void:
 	hurt.collision_layer = 2
 	hurt.collision_mask = 0
 	hurt.monitoring = false
-	var hs := CollisionShape2D.new()
+	_hurt_shape = CollisionShape2D.new()
 	var hr := RectangleShape2D.new()
 	hr.size = Vector2(150, 150)
-	hs.shape = hr
-	hs.position = Vector2(0, -95)
-	hurt.add_child(hs)
+	_hurt_shape.shape = hr
+	_hurt_shape.position = Vector2(0, -95)
+	hurt.add_child(_hurt_shape)
 	add_child(hurt)
 	GameFeel.add_shadow(self, Vector2(0, -2), Vector2(56, 12))
 	body = Fx.Body.new()
@@ -104,7 +139,7 @@ func set_player(p: CharacterBody2D) -> void:
 
 
 func lock_point() -> Vector2:
-	return global_position + CENTER
+	return global_position + Vector2(0, CENTER.y * body.scale_mult - (body.hover - SWIM_HOVER))
 
 
 func accent() -> Color:
@@ -129,22 +164,58 @@ func _physics_process(delta: float) -> void:
 		var dx := _player_feet().x - global_position.x
 		if absf(dx) > 12.0 and state != "attack":
 			body.face = signf(dx)
+	if is_instance_valid(tank):
+		# el vidrio tapa al pez escondido; asomado, el pez sale por delante
+		tank.z_index = (z_index + 1) if (phase == 1 and not emerged) else (z_index - 1 if not tank.broken else 0)
+	_update_hurtbox()
 	if _dashing:
 		for v in _victims():
 			_victim = v
-			if _player_body().distance_to(_mouth()) < BITE_REACH and CoopBoss.once(self, "bite%d" % _tok, v):
-				hurt_player(_dash_dmg, _mouth(), false)
+			var at := global_position + Vector2(0, -60) if _dash_core else _mouth()
+			if _player_body().distance_to(at) < BITE_REACH + (14.0 if _dash_core else 0.0) and CoopBoss.once(self, "dash%d" % _tok, v):
+				hurt_player(_dash_dmg, at, false)
 		_victim = null
+	if is_instance_valid(_water):
+		_water.level = water_level
+	_apply_water()
 	match state:
-		"idle":
-			_ai_move(delta)
+		"hidden":
+			velocity = Vector2.ZERO
 			_cd -= delta
 			if _cd <= 0.0:
 				_choose_attack()
+		"idle":
+			if phase == 1:
+				# asomado sobre el tanque: no nada; al acabarse la ventana se vuelve a esconder
+				velocity = Vector2.ZERO
+				body.walk = 0.0
+				_cd -= delta
+				if _cd <= 0.0:
+					_go_hide()
+			else:
+				_ai_move(delta)
+				_cd -= delta
+				if _cd <= 0.0:
+					_choose_attack()
 		_:
 			if not _dashing:
 				velocity = Vector2.ZERO
 			body.walk = 0.0
+
+
+## Fase 1 asomado: la caja de golpe cubre el tanque y el pez (se le pega en la columna).
+func _update_hurtbox() -> void:
+	if _hurt_shape == null:
+		return
+	var rs := _hurt_shape.shape as RectangleShape2D
+	if phase == 1 and is_instance_valid(tank) and not tank.broken:
+		var top := body.hover + 150.0 * body.squeeze
+		rs.size = Vector2(150, top)
+		_hurt_shape.position = Vector2(0, -top * 0.5)
+	else:
+		var h := 150.0 * body.scale_mult
+		rs.size = Vector2(150.0 * body.scale_mult, h)
+		_hurt_shape.position = Vector2(0, CENTER.y * body.scale_mult - (body.hover - SWIM_HOVER))
 
 
 func _ai_move(_delta: float) -> void:
@@ -171,7 +242,11 @@ func _clamp_inside() -> void:
 
 func _choose_attack() -> void:
 	CoopBoss.retarget(self)
-	var pick := "bite"
+	var bag: Array = []
+	for a in POOL.get(phase, POOL[1]):
+		if a != _last:
+			bag.append(a)
+	var pick := str(bag[randi() % bag.size()])
 	_last = pick
 	start_attack(pick)
 
@@ -182,8 +257,11 @@ func start_attack(pick: String) -> void:
 	_tok += 1
 	state = "attack"
 	velocity = Vector2.ZERO
+	if _player_ok() and absf(_player_feet().x - global_position.x) > 4.0:
+		body.face = signf(_player_feet().x - global_position.x)
 	body.mood = 1
 	body.atk_pose = str(ATK_POSE.get(pick, "bite_0"))
+	body.wind_pose = str(WIND_POSE.get(pick, "wind_0"))
 	body.windup(0.3)
 	_say(str(NAMES.get(pick, pick.to_upper())), accent(), 1.0)
 	call("_atk_" + pick, _tok)
@@ -195,7 +273,8 @@ func _end_attack(tok: int) -> void:
 	state = "idle"
 	body.mood = 0
 	body.recover(0.4)
-	_cd = PAUSE[phase - 1]
+	_tw(body, "reach", Vector2.ZERO, 0.2)
+	_cd = EMERGED_TIME if phase == 1 else PAUSE[phase - 1]
 
 
 # --- Utilidades -----------------------------------------------------------------
@@ -221,13 +300,14 @@ func _player_feet() -> Vector2:
 	return _who().global_position + Vector2(0, 12)
 
 
-## Boca del pez (delante, según hacia dónde mira).
+## Boca del pez (delante, según hacia dónde mira; sube con el pez cuando asoma del tanque).
 func _mouth() -> Vector2:
-	return global_position + Vector2(body.face * 70.0, -80.0) * body.scale_mult
+	return global_position + Vector2(body.face * 70.0, -80.0) * body.scale_mult * body.squeeze \
+		+ Vector2(0, -(body.hover - SWIM_HOVER)) + body.reach
 
 
 func _core() -> Vector2:
-	return global_position + CENTER * body.scale_mult
+	return lock_point()
 
 
 func _tw(node: Object, prop: String, val: Variant, time: float) -> Tween:
@@ -252,6 +332,20 @@ func _say(text: String, col: Color = ACCENT, time: float = 1.1) -> void:
 		_bubble.show_text(text, col, time)
 
 
+func _shake(strength: float, time: float) -> void:
+	if not _player_ok():
+		return
+	var cam := player.get_node_or_null("Camera2D") as Camera2D
+	if cam == null:
+		return
+	var tw := cam.create_tween()
+	var steps := maxi(2, int(time / 0.035))
+	for k in steps:
+		var st := strength * (1.0 - float(k) / steps)
+		tw.tween_property(cam, "offset", Vector2(randf_range(-st, st), randf_range(-st, st)), 0.035)
+	tw.tween_property(cam, "offset", Vector2.ZERO, 0.04)
+
+
 func _interrupt() -> void:
 	_tok += 1
 	for tw in _tweens:
@@ -261,6 +355,7 @@ func _interrupt() -> void:
 	_dashing = false
 	velocity = Vector2.ZERO
 	body.pose = ""
+	body.reach = Vector2.ZERO
 	visible = true
 
 
@@ -270,22 +365,114 @@ func hurt_player(amount: int, from: Vector2, unblockable := false) -> void:
 	_who().call("take_hit", amount, from, unblockable)
 
 
+## Todos los jugadores de la arena (también los caídos: el agua los frena igual).
+func _all_players() -> Array:
+	var a := get_parent()
+	if a != null and a.get("players") is Array:
+		return a.get("players")
+	return get_tree().get_nodes_in_group("player") if is_inside_tree() else []
+
+
+## Agua por encima del 30 %: cada jugador va al 85 %. Si otro efecto lo frena más, se respeta;
+## cuando ese efecto le devuelve la velocidad normal, el agua lo vuelve a frenar.
+func _apply_water() -> void:
+	var wet := water_level > WATER_SLOW_AT and state != "dead"
+	for pl in _all_players():
+		if not is_instance_valid(pl) or pl.get("speed_mult") == null:
+			continue
+		var id: int = pl.get_instance_id()
+		var sm := float(pl.get("speed_mult"))
+		if wet:
+			if sm >= 1.0:
+				pl.set("speed_mult", WATER_SLOW)
+			_wet[id] = true
+		elif _wet.has(id):
+			if is_equal_approx(sm, WATER_SLOW):
+				pl.set("speed_mult", 1.0)
+			_wet.erase(id)
+
+
+# --- Tanque (fase 1) -------------------------------------------------------------------
+
+func _spawn_props() -> void:
+	if not is_instance_valid(tank):
+		tank = Fx.Tank.new()
+		tank.boss = self
+		get_parent().add_child(tank)
+		tank.global_position = global_position
+	if not is_instance_valid(_water):
+		_water = Fx.Water.new()
+		_water.arena = arena_rect
+		get_parent().add_child(_water)
+
+
+## Aspecto escondido / asomando / fuera, con transición suave.
+func _look(mode: String, time: float = 0.3) -> void:
+	match mode:
+		"hidden":
+			body.pose = "hide_0"
+			_tw(body, "squeeze", IN_SQUEEZE, time)
+			_tw(body, "hover", HIDE_HOVER, time)
+			_tw(body, "lure_glow", 1.0, time)
+		"peek":
+			body.pose = "peek_0"
+			_tw(body, "squeeze", IN_SQUEEZE + 0.05, time)
+			_tw(body, "hover", PEEK_HOVER, time)
+			_tw(body, "lure_glow", 0.6, time)
+		"out":
+			body.pose = ""
+			_tw(body, "squeeze", 1.0, time)
+			_tw(body, "hover", OUT_HOVER, time)
+			_tw(body, "lure_glow", 0.0, time)
+		"swim":
+			body.pose = ""
+			_tw(body, "squeeze", 1.0, time)
+			_tw(body, "hover", SWIM_HOVER, time)
+			_tw(body, "lure_glow", 0.0, time)
+
+
+func _go_hide() -> void:
+	_tok += 1
+	emerged = false
+	state = "hidden"
+	body.mood = 0
+	_look("hidden", 0.35)
+	_cd = randf_range(1.0, 1.6) * (1.0 if phase == 1 else 0.7)
+
+
+## Fase 1: asoma (peek_0) y sale del agua del tanque. false si lo interrumpieron.
+func _emerge(tok: int) -> bool:
+	if phase != 1 or emerged:
+		return true
+	_look("peek", 0.25)
+	if not await _wait(0.4, tok):
+		return false
+	_look("out", 0.18)
+	emerged = true
+	if is_instance_valid(tank):
+		GameFeel.dust(get_parent(), tank.global_position + Vector2(0, -tank.rim()), 6, Vector2(0, -60), 4.0, Vector2(40, 6))
+	return await _wait(0.2, tok)
+
+
 # --- Ataques ------------------------------------------------------------------------
 
-## MORDIDA: se encoge, mira al jugador y se lanza con la boca abierta.
+## MORDIDA (fase 2+): se encoge, mira al jugador y se lanza con la boca abierta.
 func _atk_bite(tok: int) -> void:
-	if _player_ok():
-		body.face = signf(_player_feet().x - global_position.x) if absf(_player_feet().x - global_position.x) > 4.0 else body.face
+	if not await _emerge(tok):
+		return
+	if _player_ok() and absf(_player_feet().x - global_position.x) > 4.0:
+		body.face = signf(_player_feet().x - global_position.x)
 	body.windup(0.5)
 	if not await _wait(0.5, tok):
 		return
 	var dest := global_position
-	if _player_ok():
+	if _player_ok() and phase > 1:
 		var to := _player_feet() - global_position
 		dest = global_position + to - to.normalized() * 50.0 if to.length() > 60.0 else global_position
 	dest = _clamp_arena(dest, 90.0)
 	body.act(0.35)
 	_dashing = true
+	_dash_core = false
 	_dash_dmg = BITE_DMG
 	var tw := _tw(self, "global_position", dest, 0.24)
 	tw.finished.connect(func() -> void: _dashing = false)
@@ -295,11 +482,190 @@ func _atk_bite(tok: int) -> void:
 	_end_attack(tok)
 
 
+## MORDIDA DESDE EL TANQUE (fase 1): asoma, marca en rojo el piso delante del tanque y se estira a morder.
+func _atk_peek_bite(tok: int) -> void:
+	if not await _emerge(tok):
+		return
+	var dir := Vector2.DOWN
+	if _player_ok():
+		var d := _player_feet() - global_position
+		if d.length() > 1.0:
+			dir = d.normalized()
+		body.face = signf(d.x) if absf(d.x) > 4.0 else body.face
+	var dist := clampf((_player_feet() - global_position).length() if _player_ok() else 130.0, 100.0, 175.0)
+	var spot := global_position + dir * dist
+	var z := Fx.Zone.new()
+	z.boss = self
+	z.player = player
+	z.rx = 88.0
+	z.warn = 0.6
+	z.dmg = BITE_DMG
+	get_parent().add_child(z)
+	z.global_position = spot
+	body.windup(0.6)
+	_tw(body, "reach", -dir * 12.0, 0.5)
+	if not await _wait(0.6, tok):
+		return
+	# el cuerpo se estira de verdad hacia la zona (el cuadro snap_0 solo no alcanza)
+	body.act(0.4)
+	var head := global_position + Vector2(0, -body.hover - 80.0)
+	var tw := create_tween()
+	tw.tween_property(body, "reach", (spot - head) * 0.6, 0.1).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(0.22)
+	tw.tween_property(body, "reach", Vector2.ZERO, 0.28).set_trans(Tween.TRANS_SINE)
+	_tweens.append(tw)
+	_shake(4.0, 0.15)
+	GameFeel.dust(get_parent(), spot, 5, Vector2.ZERO, 4.0, Vector2(50, 10))
+	if not await _wait(0.65, tok):
+		return
+	_end_attack(tok)
+
+
+## BURBUJAS: escupe 3 ráfagas de 3 burbujas que ondulan hacia el jugador.
+func _atk_bubbles(tok: int) -> void:
+	if not await _emerge(tok):
+		return
+	body.windup(0.4)
+	if not await _wait(0.4, tok):
+		return
+	for volley in 3:
+		body.act(0.3)
+		var from := _mouth()
+		var aim := (_player_body() - from).angle() if _player_ok() else PI * 0.5
+		for i in 3:
+			var b := Fx.Proj.new()
+			b.boss = self
+			b.player = player
+			b.tex_name = "p_bubble"
+			b.size = 30.0
+			b.r = 16.0
+			b.dmg = 1
+			b.life = 4.5
+			b.wobble = 40.0
+			b.vel = Vector2.from_angle(aim + (i - 1) * 0.3) * (165.0 + 25.0 * phase)
+			get_parent().add_child(b)
+			b.global_position = from
+		if not await _wait(0.5, tok):
+			return
+	_end_attack(tok)
+
+
+## LATIGAZO: estira el tallo del señuelo y barre un arco delante (el aviso rojo marca el abanico).
+func _atk_cast(tok: int) -> void:
+	if not await _emerge(tok):
+		return
+	var base_off := Vector2(body.face * 26.0, -body.hover - 150.0 * body.squeeze)
+	var base := global_position + base_off
+	var aim := (_player_body() - base).angle() if _player_ok() else PI * 0.5
+	var side := 1.0 if randf() < 0.5 else -1.0
+	var w := Fx.Whip.new()
+	w.boss = self
+	w.player = player
+	w.from_node = self
+	w.base_off = base_off
+	w.radius = clampf((_player_body() - base).length() + 50.0 if _player_ok() else 240.0, 200.0, 320.0)
+	w.a0 = aim - 0.85 * side
+	w.a1 = aim + 0.85 * side
+	w.warn = 0.65
+	w.sweep = 0.32
+	w.dmg = 2
+	get_parent().add_child(w)
+	w.global_position = base
+	body.windup(0.65)
+	_tw(body, "lean", -0.25 * side, 0.6)
+	if not await _wait(0.65, tok):
+		return
+	body.act(0.45)
+	_tw(body, "lean", 0.3 * side, 0.3)
+	if not await _wait(0.6, tok):
+		return
+	_tw(body, "lean", 0.0, 0.2)
+	_end_attack(tok)
+
+
+## SPEAR PHISHING: mira roja sobre el jugador 0.6 s, se fija y sale el arpón muy rápido por esa línea.
+func _atk_spear(tok: int) -> void:
+	if not await _emerge(tok):
+		return
+	var shots := 2 if phase >= 3 else 1
+	for s in shots:
+		var target := _who() if _player_ok() else null
+		var ret := Fx.Reticle.new()
+		ret.target = target
+		ret.follow = 0.6
+		ret.hold = 0.2
+		get_parent().add_child(ret)
+		if target:
+			ret.global_position = target.global_position + Vector2(0, -32)
+		body.windup(0.8)
+		if not await _wait(0.6, tok):
+			return
+		var lock := ret.global_position if is_instance_valid(ret) else _mouth() + Vector2(body.face * 200.0, 0)
+		if absf(lock.x - global_position.x) > 4.0:
+			body.face = signf(lock.x - global_position.x)
+		if not await _wait(0.15, tok):
+			return
+		body.act(0.3)
+		var from := _mouth()
+		var h := Fx.Proj.new()
+		h.boss = self
+		h.player = player
+		h.tex_name = "p_harpoon"
+		h.size = 62.0
+		h.r = 16.0
+		h.dmg = 2
+		h.life = 1.6
+		h.rotate = true
+		h.vel = (lock - from).normalized() * 900.0
+		get_parent().add_child(h)
+		h.global_position = from
+		_tw(body, "reach", -(lock - from).normalized() * 14.0, 0.08)
+		if not await _wait(0.35, tok):
+			return
+		_tw(body, "reach", Vector2.ZERO, 0.2)
+	_end_attack(tok)
+
+
+## EMBESTIDA: carril rojo hacia el jugador y cruza la sala de un tirón.
+func _atk_ram(tok: int) -> void:
+	if not await _emerge(tok):
+		return
+	var dir := (_player_feet() - global_position).normalized() if _player_ok() else Vector2(body.face, 0)
+	if dir == Vector2.ZERO:
+		dir = Vector2(body.face, 0)
+	if absf(dir.x) > 0.05:
+		body.face = signf(dir.x)
+	var dest := _clamp_arena(global_position + dir * 440.0, 90.0)
+	var lane := Fx.Lane.new()
+	lane.dir = (dest - global_position).normalized() if dest.distance_to(global_position) > 1.0 else dir
+	lane.length = maxf(120.0, dest.distance_to(global_position) + 60.0)
+	lane.width = 110.0
+	lane.life = 0.6
+	get_parent().add_child(lane)
+	lane.global_position = global_position + Vector2(0, -20)
+	body.windup(0.6)
+	if not await _wait(0.6, tok):
+		return
+	body.act(0.5)
+	_dashing = true
+	_dash_core = true
+	_dash_dmg = 2
+	var tw := _tw(self, "global_position", dest, 0.38)
+	tw.finished.connect(func() -> void: _dashing = false)
+	if not await _wait(0.6, tok):
+		return
+	_dashing = false
+	_shake(5.0, 0.2)
+	_end_attack(tok)
+
+
 # --- Daño y fases -------------------------------------------------------------------
 
 func take_hit(amount: int, from: Vector2) -> void:
-	if state in ["intro", "transition", "dead", "paused", "final", "hidden"]:
+	if state in ["intro", "transition", "dead", "paused", "final", "hidden"] or (phase == 1 and not emerged):
 		GameFeel.flash(body, 0.06, Color(0.6, 0.8, 0.9))
+		if state == "hidden" and is_instance_valid(tank):
+			Epic.word(get_parent(), lock_point() + Vector2(0, -40), "ESCONDIDO", Color(0.7, 0.9, 1.0), 16, 0.5)
 		return
 	var dmg := amount * (2 if tank_open else 1)
 	var toward := from - _core()
@@ -341,14 +707,103 @@ func _enter_phase(n: int) -> void:
 	_poise = 0
 	var tok := _tok
 	state = "transition"
-	body.mood = 2
+	body.mood = 0
 	phase_changed.emit(n, phase_title(n - 1))
 	_say(phase_title(n - 1), ACCENT, 1.4)
-	if not await _wait(1.2, tok):
+	if n == 2:
+		if not await _break_tank(tok):
+			return
+	else:
+		body.mood = 2
+		if not await _wait(1.0, tok):
+			return
+		body.mood = 0
+	# lluvia de ataques del cambio de fase (inmune hasta que termine), como los demás jefes
+	if not await Barrage.run(self, n, tok):
 		return
-	body.mood = 0
 	state = "idle"
 	_cd = 0.6
+
+
+## 1 -> 2: golpea el vidrio dos veces (morph_bump_0), lo revienta (morph_burst_0), vuelan vidrios y
+## agua, el tanque queda roto y la sala empieza a inundarse.
+func _break_tank(tok: int) -> bool:
+	emerged = false
+	_look("peek", 0.2)
+	body.pose = "morph_bump_0"
+	for i in 2:
+		_tw(body, "reach", Vector2(0, 16), 0.12)
+		if not await _wait(0.18, tok):
+			return false
+		_tw(body, "reach", Vector2.ZERO, 0.2)
+		if is_instance_valid(tank):
+			tank.bump(1.0)
+			Epic.ring(get_parent(), tank.global_position + Vector2(0, -tank.rim() * 0.55), Color(0.8, 0.95, 1.0), 120.0 + 60.0 * i, 0.3, 4.0)
+		_shake(4.0 + 3.0 * i, 0.2)
+		GameFeel.flash(body, 0.08, Color(0.8, 0.95, 1.0))
+		if not await _wait(0.42, tok):
+			return false
+	# ¡revienta!
+	body.pose = "morph_burst_0"
+	_look_burst()
+	var base := tank.global_position if is_instance_valid(tank) else global_position
+	if is_instance_valid(tank):
+		tank.shatter()
+	_spawn_glass(base)
+	Epic.flash(get_parent(), Color(0.75, 0.95, 1.0), 0.3, 0.35)
+	Epic.burst(get_parent(), base + Vector2(0, -120), ACCENT, 26, 420.0, 0.7, 0.8)
+	_shake(10.0, 0.45)
+	_start_flood()
+	if not await _wait(0.55, tok):
+		return false
+	# sale nadando al frente del tanque roto
+	body.pose = ""
+	_look("swim", 0.45)
+	_tw(self, "global_position", _clamp_arena(global_position + Vector2(0, 90), 90.0), 0.45)
+	emerged = true
+	return await _wait(0.5, tok)
+
+
+func _look_burst() -> void:
+	_tw(body, "squeeze", 1.0, 0.12)
+	_tw(body, "hover", OUT_HOVER * 0.7, 0.12)
+	_tw(body, "lure_glow", 0.0, 0.12)
+
+
+func _spawn_glass(base: Vector2) -> void:
+	var parent := get_parent()
+	for i in 16:
+		var d := Fx.Debris.new()
+		d.tex_name = "p_glass_l" if i % 3 == 0 else "p_glass_s"
+		d.size = randf_range(34.0, 52.0) if d.tex_name == "p_glass_l" else randf_range(20.0, 32.0)
+		var a := randf_range(-PI * 0.95, -PI * 0.05)
+		d.vel = Vector2.from_angle(a) * randf_range(260.0, 520.0)
+		d.spin = randf_range(-9.0, 9.0)
+		d.life = randf_range(0.9, 1.4)
+		d.floor_y = base.y + randf_range(-30.0, 70.0)
+		parent.add_child(d)
+		d.global_position = base + Vector2(randf_range(-50, 50), -tank_mid())
+	for i in 3:
+		var s := Fx.Debris.new()
+		s.tex_name = "p_splash"
+		s.size = 64.0 + 22.0 * i
+		s.gravity = 0.0
+		s.grow = 0.8
+		s.life = 0.6 + 0.15 * i
+		parent.add_child(s)
+		s.global_position = base + Vector2((i - 1) * 60.0, 6.0)
+
+
+func tank_mid() -> float:
+	return tank.rim() * 0.55 if is_instance_valid(tank) else 120.0
+
+
+## La sala se inunda en FLOOD_TIME s (no lo cancelan las interrupciones; sí el reintento, que recarga la escena).
+func _start_flood() -> void:
+	if _flood_tw and _flood_tw.is_valid():
+		return
+	_flood_tw = create_tween()
+	_flood_tw.tween_property(self, "water_level", 1.0, FLOOD_TIME).from(water_level)
 
 
 func debug_next_phase() -> void:
@@ -373,7 +828,7 @@ func _stagger() -> void:
 	if not await _wait(0.9, tok):
 		return
 	state = "idle"
-	_cd = 0.5
+	_cd = 0.5 if phase > 1 else 1.2
 	body.mood = 0
 
 
@@ -386,31 +841,44 @@ func _clear_world() -> void:
 
 func start_intro(skip: bool) -> void:
 	state = "intro"
+	# el tanque va un poco más abajo que el centro para que el pez asomado entre en pantalla
+	position += Vector2(0, 160)
+	_spawn_props.call_deferred()
+	body.pose = "hide_0"
+	body.squeeze = IN_SQUEEZE
+	body.hover = HIDE_HOVER
+	body.lure_glow = 1.0
 	if skip:
 		await get_tree().create_timer(0.6).timeout
 		intro_finished.emit()
 		return
-	# sube desde el fondo: primero solo se ve la luz del señuelo, luego el pez entero
-	var home := position
-	position = home + Vector2(0, 60)
-	modulate = Color(0.15, 0.2, 0.3, 0.0)
+	# dentro del tanque solo se ve la luz del señuelo; asoma, saluda y se vuelve a esconder
+	modulate = Color(1, 1, 1, 0.0)
 	_say("> enlace sospechoso: phishing.exe", Color(1, 0.4, 0.35), 1.6)
 	var tw := create_tween()
-	tw.tween_property(self, "modulate", Color(0.15, 0.2, 0.3, 1.0), 0.6)
-	tw.tween_property(self, "position", home, 1.0).set_trans(Tween.TRANS_SINE)
-	tw.tween_property(self, "modulate", Color.WHITE, 0.5)
+	tw.tween_property(self, "modulate:a", 1.0, 0.8)
 	await tw.finished
+	await get_tree().create_timer(0.8).timeout
+	_look("peek", 0.3)
+	await get_tree().create_timer(0.4).timeout
+	_look("out", 0.25)
 	body.mood = 1
-	body.windup(0.5)
+	body.windup(0.6)
 	_say("¿Quieres un premio? Haz clic aquí.", ACCENT, 1.4)
 	await get_tree().create_timer(1.4).timeout
 	body.mood = 0
+	_look("hidden", 0.35)
+	await get_tree().create_timer(0.4).timeout
 	intro_finished.emit()
 
 
 func begin_fight() -> void:
-	state = "idle"
-	_cd = 0.9
+	if phase == 1:
+		_go_hide()
+		_cd = 1.2
+	else:
+		state = "idle"
+		_cd = 0.9
 
 
 func pause_ai() -> void:
@@ -424,6 +892,9 @@ func _die() -> void:
 	state = "dead"
 	tank_open = false
 	body.pose = "dead_0"
+	body.squeeze = 1.0
+	body.lure_glow = 0.0
 	remove_from_group("enemies")
 	_clear_world()
+	_apply_water()
 	defeated.emit()

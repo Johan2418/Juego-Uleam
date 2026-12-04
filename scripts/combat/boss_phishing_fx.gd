@@ -5,6 +5,8 @@ extends RefCounted
 ## Sin class_name: cargar con preload("res://scripts/combat/boss_phishing_fx.gd").
 
 const Spr := preload("res://scripts/combat/boss_sprites.gd")
+const BossFx := preload("res://scripts/combat/boss_fx.gd")
+const GameFeel := preload("res://scripts/combat/game_feel.gd")
 
 ## Colores del jefe (piel morada, luz cian del señuelo).
 const SKIN := Color(0.24, 0.18, 0.42)
@@ -24,7 +26,10 @@ class Body extends Node2D:
 	var atk_pose := "bite_0" ## pose al soltar el ataque actual (ATK_POSE en boss_phishing.gd)
 	var wind_pose := "wind_0"
 	var scale_mult := 1.0    ## 1.0, o 2.0 inflado (ballena: whale8 se dibujó a tamaño normal)
-	var hover := 14.0        ## flota: alto sobre su sombra
+	var hover := 14.0        ## flota: alto sobre su sombra (dentro / asomado del tanque: más alto)
+	var squeeze := 1.0       ## escala extra (escondido en el tanque: más chico para que quepa)
+	var reach := Vector2.ZERO  ## estirón del cuerpo hacia el jugador (mordida desde el tanque)
+	var lure_glow := 0.0     ## escondido: solo se ve la luz del señuelo (0..1)
 	var t := 0.0
 	var _cur := ""
 	var _old_tex: Texture2D
@@ -138,7 +143,7 @@ class Body extends Node2D:
 		var bob := sin(t * 2.2) * 4.0
 		var sx := 1.0 + _pop * _pop * 0.1 - _hit * 0.1
 		var sy := 1.0 - _pop * _pop * 0.08 + _hit * 0.08 + sin(t * 2.2 + 0.6) * 0.02
-		var off := Vector2(0, -hover + bob)
+		var off := Vector2(0, -hover + bob) + reach
 		if mood == 1:
 			var ph := atk_phase()
 			if ph == "wind":
@@ -151,10 +156,22 @@ class Body extends Node2D:
 				sx += 0.08
 		if _hit > 0.0:
 			off.x += sin(t * 70.0) * 4.0 * _hit
-		var sc := Vector2(sx, sy) * scale_mult
-		_tex_feet(tex, off, sc, Color.WHITE)
+		var sc := Vector2(sx, sy) * scale_mult * squeeze
+		var col := modulate_body()
+		_tex_feet(tex, off, sc, col)
 		if _old_tex and _blend < 1.0:
-			_tex_feet(_old_tex, off, sc, Color(1, 1, 1, 1.0 - _blend))
+			_tex_feet(_old_tex, off, sc, Color(col, col.a * (1.0 - _blend)))
+		if lure_glow > 0.0:
+			# luz del señuelo (delante de la cara, arriba): lo único que se ve bien dentro del tanque
+			var lp := off + Vector2(face * 62.0, -tex.get_height() * 0.72) * sc
+			var pulse := 0.75 + 0.25 * sin(t * 5.0)
+			draw_circle(lp, 26.0 * lure_glow, Color(LURE, 0.18 * lure_glow * pulse))
+			draw_circle(lp, 13.0 * lure_glow, Color(LURE, 0.45 * lure_glow * pulse))
+			draw_circle(lp, 5.0 * lure_glow, Color(1, 1, 1, 0.9 * lure_glow))
+
+	## Escondido el pez se ve oscuro (detrás del vidrio); el señuelo brilla aparte.
+	func modulate_body() -> Color:
+		return Color(1, 1, 1).lerp(Color(0.35, 0.45, 0.6), clampf(lure_glow, 0.0, 1.0) * 0.8)
 
 	func _tex_feet(tex: Texture2D, off: Vector2, sc: Vector2, col: Color) -> void:
 		var fx := -1.0 if _flip() else 1.0
@@ -203,3 +220,415 @@ class Bubble extends Node2D:
 		draw_rect(Rect2(-w * 0.5, -22, w, 28), Color(0.02, 0.05, 0.08, 0.85 * a))
 		draw_rect(Rect2(-w * 0.5, -22, w, 28), Color(col, a), false, 2.0)
 		draw_string(f, Vector2(-w * 0.5 + 10, -3), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(col, a))
+
+
+# ====================================================================================
+# TANQUE CILÍNDRICO (centro de la sala): el pez se esconde dentro en la fase 1
+# ====================================================================================
+
+class Tank extends Node2D:
+	const K := 2.0               ## escala del sprite (tank: 65x112 -> 130x224)
+	var broken := false
+	var boss: Node2D
+	var t := 0.0
+	var crack := 0.0             ## 0..1 grietas antes de romperse (golpes del pez)
+	var _shake := 0.0
+	var _wall: StaticBody2D
+
+	func _ready() -> void:
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_wall = StaticBody2D.new()
+		_wall.collision_layer = 1
+		_wall.collision_mask = 0
+		var cs := CollisionShape2D.new()
+		var sh := RectangleShape2D.new()
+		sh.size = Vector2(120, 26)
+		cs.shape = sh
+		cs.position = Vector2(0, -10)
+		_wall.add_child(cs)
+		add_child(_wall)
+		if is_instance_valid(boss) and boss is PhysicsBody2D:
+			(boss as PhysicsBody2D).add_collision_exception_with(_wall)
+
+	## Alto del borde de arriba (desde la base).
+	func rim() -> float:
+		return 112.0 * K * 0.86
+
+	func bump(strength: float = 1.0) -> void:
+		_shake = 1.0 * strength
+		crack = minf(1.0, crack + 0.5)
+
+	func shatter() -> void:
+		if broken:
+			return
+		broken = true
+		crack = 1.0
+		if is_instance_valid(_wall):
+			_wall.queue_free()
+
+	func _process(delta: float) -> void:
+		t += delta
+		_shake = move_toward(_shake, 0.0, delta * 3.0)
+		queue_redraw()
+
+	func _draw() -> void:
+		var tex := Spr.tex("boss_phishing_tank_broken" if broken else "boss_phishing_tank")
+		var off := Vector2(sin(t * 60.0) * 4.0 * _shake, 0)
+		if tex == null:
+			draw_rect(Rect2(off + Vector2(-70, -rim()), Vector2(140, rim())), Color(0.3, 0.7, 0.85, 0.4))
+			return
+		draw_set_transform(off, 0.0, Vector2(K, K))
+		draw_texture(tex, Vector2(-tex.get_width() * 0.5, -tex.get_height()), Color(1, 1, 1, 0.92))
+		draw_set_transform(Vector2.ZERO)
+		if not broken and crack > 0.0:
+			# grietas blancas en el vidrio
+			var c := Color(1, 1, 1, 0.75)
+			var o := off + Vector2(0, -rim() * 0.55)
+			for i in int(3 + crack * 5):
+				var a := -PI * 0.5 + (i - 3) * 0.55 + sin(i * 7.3) * 0.2
+				var len := (18.0 + 30.0 * crack) * (0.6 + 0.4 * absf(sin(i * 3.1)))
+				draw_line(o, o + Vector2(cos(a), sin(a)) * len, c, 1.5)
+
+
+# ====================================================================================
+# AGUA (fase 2+): capa translúcida animada sobre el piso
+# ====================================================================================
+
+class Water extends Node2D:
+	var arena: Rect2
+	var level := 0.0             ## 0..1 (la del boss)
+	var t := 0.0
+
+	func _ready() -> void:
+		z_index = -5
+
+	func _process(delta: float) -> void:
+		t += delta
+		queue_redraw()
+
+	func _draw() -> void:
+		if level <= 0.01:
+			return
+		var a := clampf(level, 0.0, 1.0)
+		var r := arena
+		draw_rect(r, Color(0.12, 0.42, 0.62, 0.26 * a))
+		# ondas que se desplazan y destellos (cáusticas)
+		var rows := 14
+		for i in rows:
+			var y := r.position.y + (i + 0.5) * r.size.y / rows
+			var pts := PackedVector2Array()
+			var x := r.position.x
+			while x <= r.end.x:
+				pts.append(Vector2(x, y + sin(x * 0.03 + t * 1.6 + i) * 3.0))
+				x += 24.0
+			draw_polyline(pts, Color(0.6, 0.9, 1.0, 0.14 * a), 2.0)
+		for i in 26:
+			var px := r.position.x + fposmod(i * 97.0 + t * (8.0 + i % 5), r.size.x)
+			var py := r.position.y + fposmod(i * 61.0 + sin(t + i) * 10.0, r.size.y)
+			var blink := 0.5 + 0.5 * sin(t * 3.0 + i * 1.7)
+			draw_rect(Rect2(px, py, 6, 2), Color(0.85, 0.97, 1.0, 0.3 * a * blink))
+
+
+## Base de peligros del pez (parry igual que el leak).
+class PHazard extends BossFx.Hazard:
+	func parried() -> bool:
+		if not player_ok():
+			return false
+		var cc: Node = _who().get("class_controller")
+		return cc != null and bool(cc.get("parrying")) and bool(cc.call("parry_covers", global_position))
+
+	func feet_in(center: Vector2, r: float, flat: float = 0.5) -> bool:
+		if not player_ok():
+			return false
+		var d := player_feet() - center
+		return Vector2(d.x, d.y / flat).length() < r
+
+
+# ====================================================================================
+# PROYECTILES con sprite: burbujas, arpón
+# ====================================================================================
+
+class Proj extends PHazard:
+	var tex_name := "p_bubble"   ## boss_phishing_<tex_name>
+	var vel := Vector2.ZERO
+	var r := 14.0
+	var dmg := 1
+	var life := 4.0
+	var size := 30.0             ## lado mayor en pantalla
+	var parryable := true
+	var unblockable := false
+	var rotate := false          ## gira con la dirección (arpón)
+	var wobble := 0.0            ## burbujas: ondulan al subir
+	var t := 0.0
+	var reflected := false
+
+	func _ready() -> void:
+		z_index = 6
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+
+	func _process(delta: float) -> void:
+		t += delta
+		var v := vel
+		if wobble > 0.0:
+			v += vel.orthogonal().normalized() * sin(t * 7.0) * wobble
+		global_position += v * delta
+		if reflected:
+			if is_instance_valid(boss) and global_position.distance_to(boss.call("lock_point")) < 70.0:
+				boss.call("take_hit", 3, global_position)
+				GameFeel.parry_burst(get_parent(), global_position, 30.0)
+				queue_free()
+				return
+		elif touch_any(r):
+			if first_hit():
+				if parryable and parried():
+					_who().call("take_hit", dmg, global_position, false)
+					reflected = true
+					vel = ((boss.call("lock_point") as Vector2) - global_position).normalized() * maxf(vel.length() * 1.2, 520.0) if is_instance_valid(boss) else -vel
+					GameFeel.parry_burst(get_parent(), global_position, 30.0)
+				else:
+					hurt(dmg, unblockable or not parryable)
+					_pop()
+					return
+			_victim = null
+		if t > life:
+			_pop()
+			return
+		queue_redraw()
+
+	func _pop() -> void:
+		if tex_name.begins_with("p_bubble"):
+			GameFeel.dust(get_parent(), global_position, 4, Vector2.ZERO, 3.0, Vector2(12, 12))
+		queue_free()
+
+	func _draw() -> void:
+		var tex := Spr.tex("boss_phishing_" + tex_name)
+		if tex == null:
+			draw_circle(Vector2.ZERO, r, Color(LURE, 0.7))
+			return
+		var k := size / maxf(tex.get_width(), tex.get_height())
+		draw_set_transform(Vector2.ZERO, vel.angle() if rotate else 0.0, Vector2(k, k))
+		draw_texture(tex, -tex.get_size() * 0.5, Color(1, 0.95, 0.6) if reflected else Color.WHITE)
+		draw_set_transform(Vector2.ZERO)
+
+
+# ====================================================================================
+# ZONA en el piso: aviso rojo (elipse) y luego el golpe (mordida desde el tanque, embestida...)
+# ====================================================================================
+
+class Zone extends PHazard:
+	var rx := 80.0
+	var warn := 0.6
+	var dmg := 2
+	var hold := 0.12             ## tiempo que daña después del aviso
+	var unblockable := false
+	var t := 0.0
+
+	func _ready() -> void:
+		z_index = -4
+
+	func _process(delta: float) -> void:
+		t += delta
+		if t >= warn and t < warn + hold:
+			for v in victims():
+				_victim = v
+				if feet_in(global_position, rx) and first_hit():
+					hurt(dmg, unblockable)
+			_victim = null
+		if t > warn + hold + 0.25:
+			queue_free()
+			return
+		queue_redraw()
+
+	func _draw() -> void:
+		if t < warn:
+			var k := t / warn
+			ellipse(Vector2.ZERO, Vector2(rx, rx * 0.5), Color(DANGER, 0.12 + 0.12 * k))
+			ellipse_line(Vector2.ZERO, Vector2(rx, rx * 0.5), Color(DANGER, 0.85), 2.0)
+			ellipse(Vector2.ZERO, Vector2(rx, rx * 0.5) * k, Color(DANGER, 0.22))
+		else:
+			var a := clampf(1.0 - (t - warn) / 0.35, 0.0, 1.0)
+			ellipse(Vector2.ZERO, Vector2(rx, rx * 0.5), Color(1, 1, 1, 0.35 * a))
+
+
+## Carril rojo (embestida): rectángulo desde `global_position` hacia `dir`.
+class Lane extends Node2D:
+	var dir := Vector2.RIGHT
+	var length := 420.0
+	var width := 90.0
+	var life := 0.6
+	var t := 0.0
+
+	func _ready() -> void:
+		z_index = -4
+
+	func _process(delta: float) -> void:
+		t += delta
+		if t > life:
+			queue_free()
+			return
+		queue_redraw()
+
+	func _draw() -> void:
+		var k := clampf(t / life, 0.0, 1.0)
+		draw_set_transform(Vector2.ZERO, dir.angle(), Vector2.ONE)
+		draw_rect(Rect2(0, -width * 0.5, length, width), Color(DANGER, 0.12 + 0.1 * k))
+		draw_rect(Rect2(0, -width * 0.5, length * k, width), Color(DANGER, 0.18))
+		draw_rect(Rect2(0, -width * 0.5, length, width), Color(DANGER, 0.85), false, 2.0)
+		draw_set_transform(Vector2.ZERO)
+
+
+# ====================================================================================
+# LÁTIGO DEL SEÑUELO (cast): el tallo se estira y barre un arco delante del pez
+# ====================================================================================
+
+class Whip extends PHazard:
+	var from_node: Node2D        ## el boss (el tallo sale de su cabeza)
+	var base_off := Vector2(0, -150)
+	var radius := 240.0
+	var a0 := 0.0                ## ángulo de inicio y fin del barrido
+	var a1 := 1.5
+	var warn := 0.6
+	var sweep := 0.35
+	var dmg := 2
+	var t := 0.0
+
+	func _ready() -> void:
+		z_index = 7
+
+	func _base() -> Vector2:
+		return (from_node.global_position if is_instance_valid(from_node) else global_position) + base_off
+
+	func _angle() -> float:
+		var k := clampf((t - warn) / sweep, 0.0, 1.0)
+		return lerpf(a0, a1, k * k * (3.0 - 2.0 * k))
+
+	func _process(delta: float) -> void:
+		t += delta
+		global_position = _base()
+		if t >= warn and t <= warn + sweep:
+			var tip := Vector2.from_angle(_angle()) * radius
+			for v in victims():
+				_victim = v
+				var pb := player_body() - global_position
+				var proj := clampf(pb.dot(tip) / tip.length_squared(), 0.0, 1.0)
+				if (tip * proj).distance_to(pb) < 30.0 and proj > 0.25 and first_hit():
+					if parried():
+						_who().call("take_hit", dmg, global_position + tip * proj, false)
+					else:
+						hurt(dmg, false)
+			_victim = null
+		if t > warn + sweep + 0.3:
+			queue_free()
+			return
+		queue_redraw()
+
+	func _draw() -> void:
+		if t < warn:
+			# aviso: abanico rojo por donde va a pasar el tallo
+			var pts := PackedVector2Array([Vector2.ZERO])
+			for i in 13:
+				pts.append(Vector2.from_angle(lerpf(a0, a1, i / 12.0)) * radius)
+			var k := t / warn
+			draw_colored_polygon(pts, Color(DANGER, 0.1 + 0.12 * k))
+			draw_polyline(pts, Color(DANGER, 0.8), 2.0)
+			return
+		var ang := _angle()
+		var fade := clampf(1.0 - (t - warn - sweep) / 0.3, 0.0, 1.0)
+		# estela del barrido
+		for i in 5:
+			var ga := lerpf(ang, a0, i * 0.08)
+			draw_line(Vector2.ZERO, Vector2.from_angle(ga) * radius, Color(LURE, 0.12 * fade * (5 - i) / 5.0), 6.0)
+		# tallo curvo (morado oscuro con borde) y la luz del señuelo en la punta
+		var tip := Vector2.from_angle(ang) * radius
+		var mid := tip * 0.5 + tip.orthogonal().normalized() * 26.0 * signf(a1 - a0)
+		var curve := PackedVector2Array()
+		for i in 11:
+			var u := i / 10.0
+			curve.append(Vector2.ZERO.lerp(mid, u).lerp(mid.lerp(tip, u), u))
+		draw_polyline(curve, Color(LINE, fade), 9.0)
+		draw_polyline(curve, Color(SKIN.lightened(0.25), fade), 5.0)
+		draw_circle(tip, 20.0, Color(LURE, 0.3 * fade))
+		draw_circle(tip, 9.0, Color(LURE, fade))
+		draw_circle(tip, 4.0, Color(1, 1, 1, fade))
+
+
+# ====================================================================================
+# MIRA ROJA (spear): sigue al jugador y se fija
+# ====================================================================================
+
+class Reticle extends Node2D:
+	var target: Node2D
+	var follow := 0.6            ## sigue al objetivo este tiempo y luego queda fija
+	var hold := 0.25
+	var t := 0.0
+	var locked := false
+
+	func _ready() -> void:
+		z_index = 20
+
+	func _process(delta: float) -> void:
+		t += delta
+		if t < follow and is_instance_valid(target):
+			global_position = target.global_position + Vector2(0, -32)
+		else:
+			locked = true
+		if t > follow + hold:
+			queue_free()
+			return
+		queue_redraw()
+
+	func _draw() -> void:
+		var k := clampf(t / follow, 0.0, 1.0)
+		var r := lerpf(46.0, 18.0, k)
+		var col := Color(1, 0.15, 0.1, 0.9) if not locked or fmod(t, 0.1) < 0.05 else Color(1, 1, 1, 0.9)
+		draw_arc(Vector2.ZERO, r, 0.0, TAU, 24, col, 2.5)
+		for i in 4:
+			var d := Vector2.from_angle(i * PI * 0.5)
+			draw_line(d * (r - 8.0), d * (r + 10.0), col, 2.5)
+		draw_circle(Vector2.ZERO, 2.5, col)
+
+
+# ====================================================================================
+# RESTOS (vidrio que vuela, salpicadura): solo visual
+# ====================================================================================
+
+class Debris extends Node2D:
+	var tex_name := "p_glass_s"
+	var vel := Vector2.ZERO
+	var spin := 0.0
+	var size := 30.0
+	var life := 0.9
+	var grow := 0.0              ## salpicadura: crece mientras se desvanece
+	var gravity := 900.0
+	var floor_y := 0.0           ## rebota/frena al llegar al piso (global)
+	var t := 0.0
+	var _rot := 0.0
+
+	func _ready() -> void:
+		z_index = 8
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_rot = randf() * TAU
+
+	func _process(delta: float) -> void:
+		t += delta
+		vel.y += gravity * delta
+		global_position += vel * delta
+		if gravity > 0.0 and global_position.y > floor_y:
+			global_position.y = floor_y
+			vel = Vector2(vel.x * 0.4, -vel.y * 0.2)
+			spin *= 0.4
+		_rot += spin * delta
+		if t > life:
+			queue_free()
+			return
+		queue_redraw()
+
+	func _draw() -> void:
+		var tex := Spr.tex("boss_phishing_" + tex_name)
+		if tex == null:
+			return
+		var a := clampf(1.0 - (t - life * 0.6) / (life * 0.4), 0.0, 1.0)
+		var k := size / maxf(tex.get_width(), tex.get_height()) * (1.0 + grow * t / life)
+		draw_set_transform(Vector2.ZERO, _rot, Vector2(k, k))
+		draw_texture(tex, -tex.get_size() * 0.5, Color(1, 1, 1, a))
+		draw_set_transform(Vector2.ZERO)

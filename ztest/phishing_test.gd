@@ -1,6 +1,7 @@
 extends Node
 ## PHISHING (Historia, boss 2): bot de pruebas. Por ahora (Task 2) solo el esqueleto: la arena carga,
-## presentación -> idle, HUD propio, nombres de fase, daño, mordida, cambio de fase y muerte.
+## presentación -> escondido en el tanque, HUD propio, nombres de fase, daño, ataques de las fases 1-2,
+## vidrio roto e inundación (Task 3), cambio de fase y muerte.
 ## Uso: [xvfb-run] godot --path . res://ztest/phishing_test.tscn -- [frames]
 const ArenaScript := preload("res://scripts/combat/boss_arena.gd")
 const BossHud := preload("res://scripts/combat/boss_hud.gd")
@@ -87,36 +88,61 @@ func _run() -> void:
 	var boss: Node = arena.get("boss")
 	_god(arena)
 	_check("sprites recortados disponibles", Spr.tex("boss_phishing_idle_0") != null and Spr.tex("boss_phishing_bite_0") != null)
-	_check("presentación -> idle", await _wait_state(boss, ["idle"], 25.0))
+	_check("presentación -> escondido en el tanque (hidden)", await _wait_state(boss, ["hidden"], 25.0))
+	var tank: Node = boss.get("tank")
+	_check("tanque en el centro de la arena", tank != null and is_instance_valid(tank) and not bool(tank.get("broken")))
+	boss.set("_cd", 99.0)
+	var hh := int(boss.get("hp"))
+	boss.call("take_hit", 5, boss.global_position + Vector2(0, 60))
+	_check("escondido: un golpe no le baja vida", int(boss.get("hp")) == hh)
 	var hud: Node = arena.get("_boss_hud")
 	_check("HUD = Phishing", hud is BossHud.Phishing)
 	_check("HUD con nombres de fase", hud != null and str(hud.get("phase_names")[2]) == "WHALING")
 	_check("phase_title(2) == WHALING", str(boss.call("phase_title", 2)) == "WHALING")
 	_check("phase_title(0..1)", str(boss.call("phase_title", 0)) == "PHISHING" and str(boss.call("phase_title", 1)) == "SPEAR PHISHING")
 	_check("accent = 4fe3f0", (boss.call("accent") as Color).is_equal_approx(Color("4fe3f0")))
-	# --- daño
-	boss.call("pause_ai")
-	boss.set("state", "idle")
+	# --- asoma y muerde: termina fuera del tanque
+	boss.call("start_attack", "peek_bite")
+	_check("peek_bite empieza", str(boss.get("state")) == "attack")
+	_check("peek_bite termina asomado (idle, fuera del tanque)", await _wait_state(boss, ["idle"], 6.0) and bool(boss.get("emerged")))
+	# --- daño (solo asomado)
 	boss.set("_cd", 99.0)
 	var h0 := int(boss.get("hp"))
 	boss.call("take_hit", 10, boss.global_position + Vector2(80, 0))
-	_check("take_hit(10) baja 10 de vida", int(boss.get("hp")) == h0 - 10)
-	# --- mordida: ataca y vuelve a idle
+	_check("take_hit(10) asomado baja 10 de vida", int(boss.get("hp")) == h0 - 10)
 	await _wait_state(boss, ["idle"], 3.0)
-	boss.call("start_attack", "bite")
-	_check("mordida empieza", str(boss.get("state")) == "attack")
-	_check("mordida termina y vuelve a idle", await _wait_state(boss, ["idle"], 5.0))
+	# --- cada ataque de la fase 1 corre y vuelve a idle
+	var pool: Dictionary = boss.get("POOL")
+	for a in pool[1]:
+		await _run_attack(boss, str(a))
 	# --- cambio de fase
 	var phases: Array = []
 	boss.connect("phase_changed", func(p: int, title: String) -> void: phases.append([p, title]))
 	boss.call("debug_next_phase")
 	_check("F2 -> fase 2 SPEAR PHISHING", int(boss.get("phase")) == 2 and phases.size() == 1 and phases[0][1] == "SPEAR PHISHING")
-	_check("después del cambio de fase vuelve a pelear", await _wait_state(boss, ["idle", "attack"], 6.0))
+	var t_phase := Time.get_ticks_msec()
+	await _wait(3.0)
+	_check("1->2: el tanque se rompe", bool(tank.get("broken")))
+	_check("después del cambio de fase (y la lluvia) vuelve a pelear", await _wait_state(boss, ["idle", "attack"], 14.0))
+	# --- cada ataque de la fase 2 corre y vuelve a idle (el jugador a un costado, para que la mira y el
+	# arpón crucen la sala)
+	var pl0: Node2D = arena.get("players")[0]
+	for a in pool[2]:
+		var bx: float = (boss as Node2D).global_position.x
+		pl0.global_position = Vector2(clampf(bx + (-330.0 if bx > 0.0 else 330.0), -440.0, 440.0), 200.0)
+		await _run_attack(boss, str(a))
+	# --- inundación: 20 s después del vidrio roto el agua está llena y el jugador va al 85 %
+	var left := 22.5 - (Time.get_ticks_msec() - t_phase) / 1000.0
+	if left > 0.0:
+		await _wait(left)
+	var pl: Node = arena.get("players")[0]
+	_check("agua llena a los 20 s (water_level >= 0.99)", float(boss.get("water_level")) >= 0.99)
+	_check("en el agua el jugador va al 85 %", is_equal_approx(float(pl.get("speed_mult")), 0.85))
 	boss.set("_cd", 99.0)
 	await _wait_state(boss, ["idle"], 5.0)
 	boss.call("take_hit", int(boss.get("hp")) - int(int(boss.get("MAX_HP")) * float(boss.get("PHASE_AT")[1])) + 1, boss.global_position)
 	_check("baja del umbral -> fase 3 WHALING", int(boss.get("phase")) == 3 and phases.size() == 2 and phases[1][1] == "WHALING")
-	await _wait_state(boss, ["idle", "attack"], 6.0)
+	await _wait_state(boss, ["idle", "attack"], 16.0)
 	# --- muerte: emite defeated (sin la pantalla de victoria, que guardaría la partida)
 	var won := [false]
 	arena.call("_lock_player", true)
@@ -125,7 +151,20 @@ func _run() -> void:
 	boss.set("state", "idle")
 	boss.call("take_hit", int(boss.get("hp")) + 5, boss.global_position)
 	_check("vida a 0 -> defeated", won[0] and str(boss.get("state")) == "dead" and int(boss.get("hp")) == 0)
+	_check("al morir el jugador recupera su velocidad", is_equal_approx(float(pl.get("speed_mult")), 1.0))
 	_finish()
+
+
+## Lanza un ataque con la IA en pausa (sin elegir otro) y espera que vuelva a idle (máx. 6 s).
+func _run_attack(boss: Node, a: String) -> void:
+	await _wait_state(boss, ["idle", "hidden"], 4.0)
+	boss.set("_cd", 99.0)
+	boss.call("start_attack", a)
+	var started := str(boss.get("state")) == "attack"
+	var t0 := Time.get_ticks_msec()
+	var back := await _wait_state(boss, ["idle"], 6.0)
+	_check("ataque %s corre y vuelve a idle (%.1f s)" % [a, (Time.get_ticks_msec() - t0) / 1000.0], started and back)
+	boss.set("_cd", 99.0)
 
 
 func _finish() -> void:
