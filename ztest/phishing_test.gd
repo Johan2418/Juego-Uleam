@@ -434,7 +434,9 @@ func _phase3(arena: Node, boss: Node) -> void:
 	_check("fase 3: inflado x2", is_equal_approx(float(boss.get("body").get("scale_mult")), 2.0))
 	_check("fase 3: fondo _caos", bd != null and bd.get("_b") != null and float(bd.get("_mix")) >= 0.99)
 	var dk: Node = boss.get("darkness")
-	_check("fase 3: capa de oscuridad debajo de los HUD", dk != null and dk is CanvasLayer and (dk as CanvasLayer).layer < 5 and float(dk.get("alpha")) > 0.5)
+	_check("fase 3: oscuridad en el mundo (debajo de los HUD) y debajo de los textos (z < 30)", dk != null and dk is Node2D and not (dk as Node2D).z_as_relative and (dk as Node2D).z_index < 30 and float(dk.get("alpha")) > 0.5)
+	var bub: Node2D = boss.get("_bubble")
+	_check("fase 3: el nombre del ataque se dibuja encima de la oscuridad", dk != null and bub != null and (boss as Node2D).z_index + bub.z_index > (dk as Node2D).z_index)
 	var pl: Node2D = arena.get("players")[0]
 	var pool: Dictionary = boss.get("POOL")
 	for a in pool[3]:

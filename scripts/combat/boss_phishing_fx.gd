@@ -1062,11 +1062,14 @@ class RoomLight extends Node2D:
 # FASE 3: OSCURIDAD, OLA y SUCCIÓN
 # ====================================================================================
 
-## Sala a oscuras (CanvasLayer 4: por debajo del HUD del jugador y del jefe, del QTE y de Sudo).
+## Sala a oscuras. Va en el mundo con z_index absoluto Z (25): por encima del escenario y los personajes,
+## pero por debajo de los textos flotantes (nombre del ataque z 30+, números de daño z 30, palabras z 60)
+## y de todas las capas del HUD (jugador, jefe, QTE, Sudo), que son CanvasLayer.
 ## Siempre se ve: un círculo de 90 px alrededor de cada jugador, 60 px en cada señuelo (y en la luz
 ## del pez), los peligros activos y los avisos (grupo "phishing_warn" con reveal_points()).
 ## reveal(pos, r, t) agrega un círculo durante t s. Con la sala iluminada (pecera) se despeja.
-class Darkness extends CanvasLayer:
+class Darkness extends Node2D:
+	const Z := 25
 	const MAX_HOLES := 48
 	const MAX_ALPHA := 0.9
 	var boss: Node2D
@@ -1077,7 +1080,8 @@ class Darkness extends CanvasLayer:
 	var _mat: ShaderMaterial
 
 	func _ready() -> void:
-		layer = 4
+		z_index = Z
+		z_as_relative = false
 		_rect = ColorRect.new()
 		_rect.size = Vector2(1280, 720)
 		_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1087,7 +1091,7 @@ shader_type canvas_item;
 uniform vec4 holes[48];
 uniform int count = 0;
 uniform float alpha = 0.0;
-uniform vec2 size = vec2(1280.0, 720.0);
+uniform vec2 size = vec2(1280.0, 720.0);  // tamaño del rectángulo (px del mundo)
 void fragment() {
 	vec2 p = UV * size;
 	float a = alpha;
@@ -1139,10 +1143,18 @@ void fragment() {
 			if h is Node2D:
 				var rx: Variant = h.get("rx")
 				holes.append([(h as Node2D).global_position, maxf(50.0, float(rx) * 1.1) if rx != null else 50.0])
-		var ct := get_viewport().get_canvas_transform()
+		# el rectángulo cubre lo que ve la cámara (en coordenadas del mundo)
+		var inv := get_viewport().get_canvas_transform().affine_inverse()
+		var vs := get_viewport().get_visible_rect().size
+		var r0: Vector2 = inv * Vector2.ZERO
+		var r1: Vector2 = inv * vs
+		global_position = Vector2.ZERO
+		_rect.position = r0 - Vector2(4, 4)
+		_rect.size = (r1 - r0) + Vector2(8, 8)
+		_mat.set_shader_parameter("size", _rect.size)
 		var arr := PackedVector4Array()
 		for i in mini(holes.size(), MAX_HOLES):
-			var sp: Vector2 = ct * (holes[i][0] as Vector2)
+			var sp: Vector2 = (holes[i][0] as Vector2) - _rect.position
 			var r: float = holes[i][1]
 			arr.append(Vector4(sp.x, sp.y, r, r * 0.35))
 		while arr.size() < MAX_HOLES:
