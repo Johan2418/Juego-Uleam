@@ -109,6 +109,17 @@ func _run() -> void:
 	_check("phase_title(2) == WHALING", str(boss.call("phase_title", 2)) == "WHALING")
 	_check("phase_title(0..1)", str(boss.call("phase_title", 0)) == "PHISHING" and str(boss.call("phase_title", 1)) == "SPEAR PHISHING")
 	_check("accent = 4fe3f0", (boss.call("accent") as Color).is_equal_approx(Color("4fe3f0")))
+	# música: cada parte que pide el código (fases, final, épico, victoria) tiene su stream; p1 hace loop desde la intro
+	var parts := ["p1", "p2", "p3", "final1", "final2", "epic", "win"]
+	var missing: Array = []
+	for part in parts:
+		if arena.call("_music_stream", part, true, 0.0) == null:
+			missing.append(part)
+	_check("música: existen phishing_%s (faltan: %s)" % ["/".join(parts), str(missing)], missing.is_empty())
+	var st1: AudioStream = arena.call("_music_stream", "p1", true, float(ArenaScript.MUSIC_INTRO.get("phishing", 0.0)))
+	_check("música: p1 hace loop desde la intro (%.2f s)" % float(ArenaScript.MUSIC_INTRO.get("phishing", 0.0)),
+		st1 is AudioStreamOggVorbis and (st1 as AudioStreamOggVorbis).loop and float(ArenaScript.MUSIC_INTRO["phishing"]) > 0.0
+		and float(ArenaScript.MUSIC_INTRO["phishing"]) < st1.get_length())
 	# --- asoma y muerde: termina fuera del tanque
 	boss.call("start_attack", "peek_bite")
 	_check("peek_bite empieza", str(boss.get("state")) == "attack")
