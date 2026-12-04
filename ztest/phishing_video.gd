@@ -2,8 +2,10 @@ extends Node
 ## Video de PHISHING (Historia): graba una pelea completa con un "jugador guiado" desde el disparo en lab_bio:
 ## 3 fases (tanque, vidrio roto e inundación, ballena a oscuras), peceras, señuelos y anzuelo, el final dentro
 ## de la ballena (órgano, choque de mandíbulas, AYUDA, Sudo) y la vuelta a lab_bio.
-## Uso: godot --path . res://ztest/phishing_video.tscn   (cuadros en ztest/frames_phishing_video/, 20 por segundo)
-## Después: ffmpeg -framerate 20 -i ztest/frames_phishing_video/f_%05d.jpg -c:v libx264 -pix_fmt yuv420p salida.mp4
+## Uso con sonido (recomendado): godot --path . --write-movie <salida.avi> --fixed-fps 30 res://ztest/phishing_video.tscn
+##   (Movie Maker graba imagen y audio del juego; luego ffmpeg -i salida.avi -c:v libx264 -c:a aac salida.mp4)
+## Sin sonido: godot --path . res://ztest/phishing_video.tscn   (cuadros en ztest/frames_phishing_video/, 20 por segundo)
+##   y ffmpeg -framerate 20 -i ztest/frames_phishing_video/f_%05d.jpg -c:v libx264 -pix_fmt yuv420p salida.mp4
 ## Guarda y devuelve el progreso del jugador (historia, jefes vencidos) como estaba.
 const ArenaScript := preload("res://scripts/combat/boss_arena.gd")
 const Interior := preload("res://scripts/story/fcvt_interior.gd")
@@ -14,10 +16,13 @@ const ARENA_SCENE := "res://scenes/combat/boss_test.tscn"
 const OUT := "res://ztest/frames_phishing_video/"
 var _frame := 0
 var _cap := 0
+## Movie Maker (--write-movie) ya graba la pantalla y el audio: no hace falta guardar cuadros.
+var _movie := OS.has_feature("movie") or OS.get_cmdline_args().has("--write-movie")
 
 
 func _ready() -> void:
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUT))
+	if not _movie:
+		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUT))
 	GameState.setup_coop(false)
 	Engine.max_fps = 60
 	get_parent().remove_child.call_deferred(self)
@@ -27,7 +32,7 @@ func _ready() -> void:
 
 func _process(_d: float) -> void:
 	_frame += 1
-	if _frame % 3 == 0:
+	if not _movie and _frame % 3 == 0:
 		var img := get_viewport().get_texture().get_image()
 		if img:
 			img.resize(960, 540)
