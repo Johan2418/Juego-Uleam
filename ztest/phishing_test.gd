@@ -7,6 +7,8 @@ const ArenaScript := preload("res://scripts/combat/boss_arena.gd")
 const BossHud := preload("res://scripts/combat/boss_hud.gd")
 const Spr := preload("res://scripts/combat/boss_sprites.gd")
 const Dialogue := preload("res://scripts/story/dialogue.gd")
+const Epic := preload("res://scripts/combat/epic_fx.gd")
+const SudoHelp := preload("res://scripts/combat/sudo_help.gd")
 var capture := false
 var _frame := 0
 var _cap := 0
@@ -19,6 +21,9 @@ func _ready() -> void:
 	if capture:
 		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://ztest/frames_phishing/"))
 	GameState.setup_coop(false)
+	# el machaque automático de los QTE (EpicAuto) pulsa cuando fmod(t, 0.06) < dt: a 140 FPS casi nunca
+	# coincide y el QTE "ganado" se pierde por tiempo. A 60 FPS se comporta como en el juego.
+	Engine.max_fps = 60
 	get_parent().remove_child.call_deferred(self)
 	get_tree().root.add_child.call_deferred(self)
 	_run.call_deferred()
@@ -115,6 +120,7 @@ func _run() -> void:
 	var pool: Dictionary = boss.get("POOL")
 	for a in pool[1]:
 		await _run_attack(boss, str(a))
+	await _lures(arena, boss)
 	# --- cambio de fase
 	var phases: Array = []
 	boss.connect("phase_changed", func(p: int, title: String) -> void: phases.append([p, title]))
@@ -188,6 +194,7 @@ func _coop_water() -> void:
 	for p2 in ps2:
 		dry = dry and is_equal_approx(float(p2.get("water_mult")), 1.0)
 	_check("reintento: sin agua y velocidad normal", dry and float(arena2.get("boss").get("water_level")) == 0.0)
+	await _coop_hooks(arena2)
 	GameState.setup_coop(false)
 
 
@@ -207,3 +214,138 @@ func _finish() -> void:
 	var ok := _res.count(true)
 	print("RESULTADO %d/%d" % [ok, _res.size()])
 	get_tree().quit()
+
+
+## Señuelos (Task 4) en 1 jugador: falso -> enganchado; QTE ganado / perdido; corazón real; exponer; Sudo.
+func _lures(arena: Node, boss: Node) -> void:
+	var pl: Node2D = arena.get("players")[0]
+	boss.set("_cd", 99.0)
+	await _wait_state(boss, ["idle", "hidden"], 4.0)
+	boss.set("_cd", 99.0)
+	pl.set("invulnerable", false)
+	var hooked: Dictionary = boss.get("hooked")
+	# (para las capturas) el pez escondido en el tanque y un par real/falso uno al lado del otro
+	boss.call("_go_hide")
+	boss.set("_cd", 99.0)
+	var staged: Array = []
+	var c := Vector2(-420, 20)    ## lejos del jugador (si no, lo pisa y queda enganchado)
+	for i in 4:
+		staged.append(boss.call("_make_lure", "heart" if i < 2 else "orb", i % 2 == 1, c + Vector2(i * 56.0 + (20.0 if i >= 2 else 0.0), 0)))
+	await _wait(1.6)
+	_check("escondido: estado hidden con la luz del señuelo encendida", str(boss.get("state")) == "hidden" and float(boss.get("body").get("lure_glow")) > 0.9)
+	for l in staged:
+		if is_instance_valid(l):
+			l.queue_free()
+	# 1 falso + 1 real
+	for l in get_tree().get_nodes_in_group("phishing_lure"):
+		l.queue_free()
+	await _wait(0.05)
+	boss.call("spawn_lures", 1, 1)
+	await _wait(0.7)
+	var lures := get_tree().get_nodes_in_group("phishing_lure")
+	var fakes := lures.filter(func(l: Node) -> bool: return bool(l.get("fake")))
+	_check("spawn_lures(1, 1): 2 señuelos, 1 falso", lures.size() == 2 and fakes.size() == 1)
+	_check("primer señuelo: Sudo da la pista", bool(boss.get("_hinted")))
+	# agarrar el falso (pisándolo) -> enganchado; con el QTE ganado se corta sin daño
+	Epic.EpicAuto.v = 1
+	var hp0 := int(pl.get("hp"))
+	if fakes.size() == 1:
+		pl.global_position = (fakes[0] as Node2D).global_position + Vector2(0, -12)
+		var t := 0.0
+		while t < 1.0 and not hooked.has(pl):
+			await _wait(0.02)
+			t += 0.02
+	_check("pisar el falso -> enganchado (hooked)", hooked.has(pl))
+	# (el machaque automático llena la barra en ~0.7 s)
+	var tw := 0.0
+	while tw < 2.0 and hooked.has(pl):
+		await _wait(0.05)
+		tw += 0.05
+	_check("QTE ganado: hilo cortado y sin daño", not hooked.has(pl) and int(pl.get("hp")) == hp0)
+	# QTE perdido desde la vida llena: muerde 3 pero el jugador sobrevive
+	pl.set("hp", 10)
+	Epic.EpicAuto.v = -1
+	await _wait(0.8)
+	boss.call("spawn_lures", 1, 0)
+	await _wait(0.7)
+	var f2 := get_tree().get_nodes_in_group("phishing_lure").filter(func(l: Node) -> bool: return bool(l.get("fake")))
+	if f2.size() > 0:
+		f2[0].call("collect", pl)
+	var tl := 0.0
+	while tl < 3.0 and hooked.has(pl):
+		await _wait(0.05)
+		tl += 0.05
+	_check("QTE perdido desde la vida llena: muerde pero sobrevive (hp %d)" % int(pl.get("hp")), not hooked.has(pl) and int(pl.get("hp")) > 0 and int(pl.get("hp")) < 10)
+	Epic.EpicAuto.v = 0
+	# corazón real: +2
+	await _wait(0.8)
+	pl.set("hp", 5)
+	var reals := get_tree().get_nodes_in_group("phishing_lure").filter(func(l: Node) -> bool: return not bool(l.get("fake")) and str(l.get("kind")) == "heart")
+	if reals.is_empty():
+		var lure := boss.call("_make_lure", "heart", false, (boss as Node2D).global_position + Vector2(160, 120)) as Node
+		await _wait(0.7)
+		reals = [lure]
+	reals[0].call("collect", pl)
+	_check("corazón real: +2 de vida", int(pl.get("hp")) == 7)
+	# exponer un falso: se pudre y desaparece
+	boss.call("spawn_lures", 1, 0)
+	await _wait(0.7)
+	var f3 := get_tree().get_nodes_in_group("phishing_lure").filter(func(l: Node) -> bool: return bool(l.get("fake")))
+	if f3.size() > 0:
+		f3[0].call("expose")
+	await _wait(1.0)
+	_check("expose(): el falso se deshace", f3.size() > 0 and not is_instance_valid(f3[0]))
+	# Sudo mientras está enganchado: no suelta el anzuelo
+	var help: Node = arena.get("_help")
+	if help == null:
+		help = SudoHelp.attach(arena)
+	boss.call("hook", pl)
+	help.set("charge", 1.0)
+	help.call("call_sudo", "terra")
+	await _wait(0.6)
+	_check("Sudo con el jugador enganchado: sigue enganchado", hooked.has(pl))
+	boss.call("cut_hook", pl)
+	_check("cut_hook lo suelta", not hooked.has(pl))
+	await _wait(3.0)
+	for l in get_tree().get_nodes_in_group("phishing_lure"):
+		l.queue_free()
+	_god(arena)
+	pl.set("hp", 10)
+
+
+## Cooperativo: un golpe del compañero en el hilo libera al enganchado; dos enganchados se resuelven por separado.
+func _coop_hooks(arena: Node) -> void:
+	var boss: Node = arena.get("boss")
+	var ps: Array = arena.get("players")
+	if boss == null or ps.size() < 2:
+		_check("co-op: anzuelos (sin arena)", false)
+		return
+	await _wait_state(boss, ["hidden", "idle"], 5.0)
+	boss.set("_cd", 99.0)
+	_god(arena)
+	Epic.EpicAuto.v = 0
+	var hooked: Dictionary = boss.get("hooked")
+	boss.call("hook", ps[0])
+	await _wait(0.2)
+	var line: Node = hooked.get(ps[0])
+	_check("co-op: el hilo tiene caja de golpe (capa 2)", line != null and line.get_node_or_null("Hurtbox") != null)
+	if line:
+		line.call("take_hit", 1, (ps[0] as Node2D).global_position)
+	_check("co-op: el propio enganchado no corta su hilo a golpes", hooked.has(ps[0]))
+	if line and is_instance_valid(line):
+		line.call("take_hit", 1, (ps[1] as Node2D).global_position + Vector2(0, 1))
+	_check("co-op: el golpe del compañero en el hilo lo libera", not hooked.has(ps[0]))
+	# los dos a la vez
+	boss.call("hook", ps[0])
+	boss.call("hook", ps[1])
+	await _wait(0.3)
+	_check("co-op: los dos enganchados a la vez", hooked.has(ps[0]) and hooked.has(ps[1]))
+	boss.call("cut_hook", ps[0])
+	_check("co-op: soltar a uno no suelta al otro", not hooked.has(ps[0]) and hooked.has(ps[1]))
+	Epic.EpicAuto.v = -1
+	var tc := 0.0
+	while tc < 3.0 and not hooked.is_empty():
+		await _wait(0.05)
+		tc += 0.05
+	_check("co-op: el otro se resuelve solo (QTE perdido) y nadie queda enganchado", hooked.is_empty())
+	Epic.EpicAuto.v = 0

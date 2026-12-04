@@ -712,3 +712,194 @@ class Debris extends Node2D:
 		draw_set_transform(Vector2.ZERO, _rot, Vector2(k, k))
 		draw_texture(tex, -tex.get_size() * 0.5, Color(1, 1, 1, a))
 		draw_set_transform(Vector2.ZERO)
+
+
+# ====================================================================================
+# SEÑUELOS: corazón / orbe (reales o falsos) y el aviso falso de la ayuda de Sudo
+# ====================================================================================
+
+## La pista del falso: titila a destiempo (encendido/apagado 0.08-0.3 s al azar) y proyecta debajo la
+## sombra de un anzuelo. El hilo y el anzuelo que trae el arte (*_fake) NO se dibujan: se recorta arriba.
+class Lure extends Node2D:
+	## Filas de arriba que se recortan del sprite falso (hilo + anzuelo de lures8).
+	const FAKE_CROP := {"heart": 20, "orb": 21, "help": 19}
+	const HEIGHT := 26.0         ## alto en pantalla del objeto
+	const FLOAT := 18.0          ## flota sobre su sombra
+	const PICK_R := 30.0
+	var kind := "heart"          ## heart | orb | help
+	var fake := false
+	var boss: Node2D
+	var from := Vector2.ZERO     ## sale de la boca del pez y cae en su lugar
+	var life := 11.0
+	var t := 0.0
+	var landed := false
+	var _on := true
+	var _flick := 0.2
+	var _rot := -1.0             ## > 0: se está pudriendo (expuesto)
+	var _spot := Vector2.ZERO
+
+	func _ready() -> void:
+		add_to_group("phishing_lure")
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		z_index = 2
+		_spot = global_position
+		if from != Vector2.ZERO:
+			global_position = from
+			var tw := create_tween()
+			tw.tween_method(func(k: float) -> void:
+				global_position = from.lerp(_spot, k) + Vector2(0, -sin(k * PI) * 90.0), 0.0, 1.0, 0.5)
+			tw.tween_callback(func() -> void: landed = true)
+		else:
+			landed = true
+
+	func _process(delta: float) -> void:
+		t += delta
+		if _rot >= 0.0:
+			_rot += delta
+			if _rot > 0.7:
+				queue_free()
+			queue_redraw()
+			return
+		if fake:
+			_flick -= delta
+			if _flick <= 0.0:
+				_on = not _on
+				_flick = randf_range(0.08, 0.3)
+		if landed:
+			for p in get_tree().get_nodes_in_group("player"):
+				if is_instance_valid(p) and not bool(p.get("coop_ko")) and (p as Node2D).global_position.distance_to(global_position) < PICK_R:
+					collect(p)
+					return
+		if t > life:
+			modulate.a = clampf(1.0 - (t - life) / 0.4, 0.0, 1.0)
+			if t > life + 0.4:
+				queue_free()
+				return
+		queue_redraw()
+
+	## Lo agarra un jugador: el falso lo engancha; el real cura 2 (corazón) o carga 25 % de ultimate (orbe).
+	func collect(p: Node) -> void:
+		if _rot >= 0.0 or not is_instance_valid(p):
+			return
+		if fake:
+			if is_instance_valid(boss) and boss.has_method("hook"):
+				boss.call("hook", p)
+		elif kind == "heart":
+			if p.has_method("heal"):
+				p.call("heal", 2)
+		elif kind == "orb":
+			var cc: Node = p.get("class_controller")
+			if cc and cc.has_method("_add_meter"):
+				cc.call("_add_meter", 25.0)
+		GameFeel.dust(get_parent(), global_position, 5, Vector2.ZERO, 3.0, Vector2(10, 6))
+		queue_free()
+
+	## Luz de las peceras: el falso queda expuesto y se pudre (fake_rot); el real no cambia.
+	func expose() -> void:
+		if fake and _rot < 0.0:
+			_rot = 0.0
+			remove_from_group("phishing_lure")
+
+	func _tex() -> Texture2D:
+		if kind == "help":
+			return Spr.tex("boss_phishing_help_fake")
+		return Spr.tex("boss_phishing_%s_%s" % [kind, "fake" if fake else "real"])
+
+	func _draw() -> void:
+		var bob := sin(t * 3.0) * 3.0
+		var up := Vector2(0, -FLOAT + bob)
+		# sombra: la del falso es la de un anzuelo
+		if fake and _rot < 0.0:
+			var hs := Spr.tex("boss_phishing_hook_shadow")
+			if hs:
+				var k := 0.75
+				draw_set_transform(Vector2(0, 2), 0.0, Vector2(k, k * 0.6))
+				draw_texture(hs, -hs.get_size() * 0.5, Color(0, 0, 0, 0.55))
+				draw_set_transform(Vector2.ZERO)
+		else:
+			draw_set_transform(Vector2(0, 2), 0.0, Vector2(1.0, 0.4))
+			draw_circle(Vector2.ZERO, 11.0, Color(0, 0, 0, 0.3))
+			draw_set_transform(Vector2.ZERO)
+		if _rot >= 0.0:
+			var rt := Spr.tex("boss_phishing_fake_rot")
+			if rt:
+				var a := clampf(1.0 - _rot / 0.7, 0.0, 1.0)
+				var k2 := 34.0 / rt.get_height()
+				draw_set_transform(up + Vector2(0, _rot * 20.0), 0.0, Vector2(k2, k2))
+				draw_texture(rt, -rt.get_size() * 0.5, Color(1, 1, 1, a))
+				draw_set_transform(Vector2.ZERO)
+			return
+		var tex := _tex()
+		if tex == null:
+			draw_circle(up, 10.0, Color(1, 0.3, 0.4) if kind == "heart" else LURE)
+			return
+		var src := Rect2(Vector2.ZERO, tex.get_size())
+		if fake:
+			var crop: int = FAKE_CROP.get(kind, 0)
+			src = Rect2(0, crop, tex.get_width(), tex.get_height() - crop)
+		var k := HEIGHT / src.size.y
+		var size := src.size * k
+		# brillo: el real pulsa suave; el falso titila a destiempo
+		var glow := 0.5 + 0.5 * sin(t * 4.0) if not fake else (1.0 if _on else 0.15)
+		draw_circle(up, 16.0, Color(1, 1, 1, 0.12 + 0.12 * glow))
+		var col := Color(1, 1, 1, 1.0 if (not fake or _on) else 0.55)
+		draw_texture_rect_region(tex, Rect2(up - size * 0.5, size), src, col)
+
+
+## Hilo del anzuelo: del jugador enganchado a la boca del pez. Un compañero lo corta a golpes
+## (caja de golpe en la capa 2, como los jefes); el propio enganchado no puede (machaca el QTE).
+class HookLine extends Node2D:
+	var boss: Node2D
+	var p: Node2D
+	var t := 0.0
+	var _seg: SegmentShape2D
+
+	func _ready() -> void:
+		z_index = 7
+		var hurt := Area2D.new()
+		hurt.name = "Hurtbox"
+		hurt.collision_layer = 2
+		hurt.collision_mask = 0
+		hurt.monitoring = false
+		var cs := CollisionShape2D.new()
+		_seg = SegmentShape2D.new()
+		cs.shape = _seg
+		hurt.add_child(cs)
+		add_child(hurt)
+
+	func ends() -> Array:
+		var a := (p.global_position + Vector2(0, -30)) if is_instance_valid(p) else global_position
+		var b: Vector2 = boss.call("_mouth") if is_instance_valid(boss) else a
+		return [a, b]
+
+	func _process(delta: float) -> void:
+		t += delta
+		global_position = Vector2.ZERO
+		var e := ends()
+		_seg.a = e[0]
+		_seg.b = e[1]
+		queue_redraw()
+
+	func take_hit(_amount: int, from: Vector2) -> void:
+		if not is_instance_valid(p) or not is_instance_valid(boss):
+			return
+		if from.distance_to(p.global_position) < 6.0:
+			return
+		boss.call("cut_hook", p)
+
+	func _draw() -> void:
+		var e := ends()
+		var a: Vector2 = e[0]
+		var b: Vector2 = e[1]
+		# hilo tenso que vibra, con un nudo brillante
+		var pts := PackedVector2Array()
+		var n := 12
+		for i in n + 1:
+			var u := float(i) / n
+			var q := a.lerp(b, u)
+			q += (b - a).orthogonal().normalized() * sin(u * PI) * sin(t * 30.0) * 2.0
+			pts.append(q)
+		draw_polyline(pts, Color(0.05, 0.05, 0.1, 0.9), 4.0)
+		draw_polyline(pts, Color(0.85, 0.95, 1.0, 0.95), 2.0)
+		draw_circle(a, 4.0, Color(LURE, 0.9))
+		draw_arc(a + Vector2(0, 6), 6.0, 0.0, PI, 8, Color(0.75, 0.8, 0.9), 2.0)

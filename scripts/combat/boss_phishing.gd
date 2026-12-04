@@ -19,6 +19,7 @@ const BossFx := preload("res://scripts/combat/boss_fx.gd")
 const Fx := preload("res://scripts/combat/boss_phishing_fx.gd")
 const Epic := preload("res://scripts/combat/epic_fx.gd")
 const Barrage := preload("res://scripts/combat/boss_barrage.gd")
+const Dialogue := preload("res://scripts/story/dialogue.gd")
 
 signal hp_changed(hp: int, max_hp: int)
 signal phase_changed(phase: int, title: String)
@@ -39,16 +40,16 @@ const CENTER := Vector2(0, -95)
 
 ## Ataques de cada fase.
 const POOL := {
-	1: ["peek_bite", "bubbles", "cast"],
-	2: ["bite", "spear", "ram", "bubbles", "cast"],
+	1: ["peek_bite", "bubbles", "cast", "lure"],
+	2: ["bite", "spear", "ram", "bubbles", "cast", "lure"],
 	3: ["bite", "spear", "ram", "bubbles"],
 }
 const NAMES := {
 	"bite": "MORDIDA", "peek_bite": "MORDIDA", "bubbles": "BURBUJAS", "cast": "LATIGAZO",
-	"spear": "SPEAR PHISHING", "ram": "EMBESTIDA",
+	"spear": "SPEAR PHISHING", "ram": "EMBESTIDA", "lure": "¡PREMIO GRATIS!",
 }
 ## Pose del sprite al soltar cada ataque (boss_phishing_<pose>) y al prepararlo.
-const ATK_POSE := {"bite": "bite_0", "peek_bite": "bite_0", "bubbles": "spit_0", "cast": "cast_0", "spear": "snap_0", "ram": "ram_0"}
+const ATK_POSE := {"bite": "bite_0", "peek_bite": "bite_0", "bubbles": "spit_0", "cast": "cast_0", "spear": "snap_0", "ram": "ram_0", "lure": "lure_0"}
 const WIND_POSE := {"spear": "spear_0", "cast": "lure_0"}
 const BITE_DMG := 2
 const BITE_REACH := 78.0
@@ -68,6 +69,11 @@ const EMERGED_TIME := 2.4
 const FLOOD_TIME := 20.0
 const WATER_SLOW := 0.85
 const WATER_SLOW_AT := 0.3
+## Anzuelo: tirón hacia la boca, QTE para cortar el hilo y mordida si falla.
+const HOOK_PULL := 140.0
+const HOOK_DMG := 3
+const HOOK_LIMIT := 2.2
+const HINT := "Ojo: si titila raro o tiene la sombra de un anzuelo debajo, es una trampa."
 
 var hp: int = MAX_HP
 var phase: int = 1
@@ -87,6 +93,10 @@ var final_victory: bool = false
 var emerged: bool = false
 var tank_open: bool = false   ## (el HUD común y la arena lo leen: daño x2)
 var enraged: bool = false     ## (el HUD común lo lee; este jefe no tiene furia)
+## Jugadores enganchados por un señuelo falso: jugador -> hilo (Fx.HookLine).
+var hooked: Dictionary = {}
+var _hook_q := {}             ## jugador -> QTE de cortar el hilo
+var _hinted := false          ## Sudo ya dio la pista del primer señuelo
 
 var _tok := 0
 var _cd := 1.0
@@ -181,6 +191,7 @@ func _physics_process(delta: float) -> void:
 	if is_instance_valid(_water):
 		_water.level = water_level
 	_apply_water()
+	_pull_hooked(delta)
 	match state:
 		"hidden":
 			velocity = Vector2.ZERO
@@ -659,6 +670,168 @@ func _atk_ram(tok: int) -> void:
 	_end_attack(tok)
 
 
+## CEBO: lanza señuelos (falsos y, a veces, uno real) por la sala.
+func _atk_lure(tok: int) -> void:
+	if not await _emerge(tok):
+		return
+	body.windup(0.45)
+	if not await _wait(0.45, tok):
+		return
+	body.act(0.4)
+	var n_fake := 1 + (1 if phase >= 2 and randf() < 0.6 else 0)
+	var n_real := 1 if randf() < 0.45 else 0
+	spawn_lures(n_fake, n_real)
+	if not await _wait(0.8, tok):
+		return
+	_end_attack(tok)
+
+
+# --- Señuelos y anzuelo ------------------------------------------------------------------
+
+## Suelta n_fake señuelos falsos (corazón, orbe o aviso de ayuda) y n_real reales (corazón u orbe),
+## lejos de los jugadores. El primero de la pelea trae la pista de Sudo.
+func spawn_lures(n_fake: int, n_real: int) -> void:
+	var list: Array = []
+	for i in n_fake:
+		list.append([["heart", "orb", "help"][randi() % 3], true])
+	for i in n_real:
+		list.append([["heart", "orb"][randi() % 2], false])
+	list.shuffle()
+	var used: Array = []
+	for it in list:
+		var spot := _lure_spot(used)
+		used.append(spot)
+		_make_lure(str(it[0]), bool(it[1]), spot)
+	if not _hinted and not list.is_empty():
+		_hinted = true
+		_sudo_hint()
+
+
+func _make_lure(kind: String, fake: bool, at: Vector2) -> Node:
+	var l := Fx.Lure.new()
+	l.kind = kind
+	l.fake = fake
+	l.boss = self
+	l.from = _mouth()
+	l.position = at
+	get_parent().add_child(l)
+	return l
+
+
+## Punto libre: dentro de la arena, lejos de los jugadores, del jefe y de los otros señuelos.
+func _lure_spot(used: Array) -> Vector2:
+	var best := Vector2.ZERO
+	var best_d := -1.0
+	for i in 24:
+		var p := Vector2(randf_range(arena_rect.position.x + 80.0, arena_rect.end.x - 80.0),
+			randf_range(arena_rect.position.y + 200.0, arena_rect.end.y - 50.0))
+		var d := p.distance_to(global_position) - 120.0
+		for pl in _all_players():
+			if is_instance_valid(pl):
+				d = minf(d, p.distance_to((pl as Node2D).global_position) - 140.0)
+		for u in used:
+			d = minf(d, p.distance_to(u) - 90.0)
+		if d > best_d:
+			best_d = d
+			best = p
+	return best
+
+
+## Una línea de Sudo (se salta con ataque o se cierra sola).
+func _sudo_hint() -> void:
+	var a := get_parent()
+	if a == null:
+		return
+	var d := Dialogue.say(a, [["SUDO", HINT, "serious"]])
+	get_tree().create_timer(4.0).timeout.connect(func() -> void:
+		if is_instance_valid(d) and d.has_method("_next"):
+			d.call("_next"))
+
+
+## ENGANCHADO: un hilo une al jugador con la boca, lo arrastra y sale el QTE de cortarlo.
+func hook(p: Node) -> void:
+	if state == "dead" or p == null or not is_instance_valid(p) or hooked.has(p):
+		return
+	var line := Fx.HookLine.new()
+	line.boss = self
+	line.p = p
+	get_parent().add_child(line)
+	hooked[p] = line
+	_say("¡PICÓ!", Color(1, 0.4, 0.35), 1.0)
+	Epic.word(get_parent(), (p as Node2D).global_position + Vector2(0, -90), "¡ENGANCHADO!", Color(1, 0.4, 0.35), 22, 0.8)
+	var q := Epic.qte(get_parent(), "mash", "action_primary", "¡CORTA EL HILO!", {"limit": HOOK_LIMIT, "sub": "Machaca ataque", "col": ACCENT})
+	_hook_q[p] = q
+	q.done.connect(func(ok: bool) -> void: _on_hook_qte(p, ok), CONNECT_ONE_SHOT)
+
+
+func _on_hook_qte(p: Node, ok: bool) -> void:
+	_hook_q.erase(p)
+	if not hooked.has(p):
+		return
+	if ok:
+		cut_hook(p)
+	else:
+		_hook_bite(p)
+
+
+## Falló el QTE: mordida de 3. Desde la vida llena nunca mata (queda en 1 como mínimo).
+func _hook_bite(p: Node) -> void:
+	_release(p, false)
+	if not is_instance_valid(p):
+		return
+	var hp_now := int(p.get("hp"))
+	var mx := int(p.get("MAX_HP")) if p.get("MAX_HP") != null else 10
+	var dmg := HOOK_DMG
+	if hp_now >= mx:
+		dmg = mini(dmg, hp_now - 1)
+	if state not in ["dead", "paused"]:
+		body.act(0.35)
+	Epic.word(get_parent(), (p as Node2D).global_position + Vector2(0, -90), "¡MORDIDA!", Color(1, 0.3, 0.25), 24, 0.7)
+	if dmg > 0:
+		p.call("take_hit", dmg, _mouth(), true)
+
+
+## Suelta al jugador (QTE ganado o golpe del compañero en el hilo).
+func cut_hook(p: Node) -> void:
+	if not hooked.has(p):
+		return
+	_release(p, true)
+
+
+func _release(p: Node, snapped: bool) -> void:
+	var line: Node = hooked.get(p)
+	hooked.erase(p)
+	var q: Node = _hook_q.get(p)
+	_hook_q.erase(p)
+	if q != null and is_instance_valid(q):
+		q.queue_free()
+	if line != null and is_instance_valid(line):
+		if snapped:
+			var e: Array = line.call("ends")
+			var mid: Vector2 = (e[0] as Vector2).lerp(e[1], 0.5)
+			GameFeel.parry_burst(get_parent(), mid, 30.0)
+			Epic.word(get_parent(), mid + Vector2(0, -30), "¡HILO CORTADO!", Color(0.8, 1.0, 1.0), 20, 0.7)
+		line.queue_free()
+
+
+func _release_hooks() -> void:
+	for p in hooked.keys():
+		_release(p, false)
+
+
+## Arrastra a cada enganchado hacia el pez (se detiene a un paso de la boca).
+func _pull_hooked(delta: float) -> void:
+	for p in hooked.keys():
+		if not is_instance_valid(p):
+			_release(p, false)
+			continue
+		var pn := p as Node2D
+		var target := Vector2(_mouth().x, global_position.y + 24.0)
+		var d := target - pn.global_position
+		if d.length() > 70.0:
+			pn.global_position += d.normalized() * minf(HOOK_PULL * delta, d.length() - 70.0)
+
+
 # --- Daño y fases -------------------------------------------------------------------
 
 func take_hit(amount: int, from: Vector2) -> void:
@@ -703,6 +876,7 @@ func _check_phase() -> bool:
 func _enter_phase(n: int) -> void:
 	phase = n
 	_interrupt()
+	_release_hooks()
 	tank_open = false
 	_poise = 0
 	var tok := _tok
@@ -883,6 +1057,7 @@ func begin_fight() -> void:
 
 func pause_ai() -> void:
 	_interrupt()
+	_release_hooks()
 	if state != "dead":
 		state = "paused"
 
@@ -895,6 +1070,7 @@ func _die() -> void:
 	body.squeeze = 1.0
 	body.lure_glow = 0.0
 	remove_from_group("enemies")
+	_release_hooks()
 	_clear_world()
 	_apply_water()
 	defeated.emit()
