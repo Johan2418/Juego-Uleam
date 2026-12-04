@@ -1743,7 +1743,7 @@ class DimensionRift extends CanvasLayer:
 				var tex := Spr.tex("boss_leak_fxcrack_%d" % stage)
 				if tex:
 					# los rayos de las grietas parpadean
-					_full(tex, 0.82 + 0.18 * sin(t * 23.0) + 0.3 * _hit, 1.0 + 0.04 * _hit)
+					_full(tex, 0.5 + 0.12 * sin(t * 23.0) + 0.4 * _hit, 1.0 + 0.04 * _hit)
 			elif _broken >= 0.0 and _broken < 0.45:
 				var tex2 := Spr.tex("boss_leak_fxcrack_3")
 				if tex2:
@@ -1847,9 +1847,9 @@ class VoidRealm extends Node2D:
 		if cosmos:
 			# fondo del espacio (grokbot): cubre la arena y se mueve lento, como si flotara
 			var sz := cosmos.get_size()
-			var area := arena.grow(340.0)
+			var area := arena.grow(60.0)     # la plataforma del dibujo queda bajo los peleadores y se ve el espacio alrededor
 			var kk := maxf(area.size.x / sz.x, area.size.y / sz.y)
-			var drift := Vector2(sin(t * 0.15) * 30.0, cos(t * 0.11) * 18.0)
+			var drift := Vector2(sin(t * 0.15) * 8.0, cos(t * 0.11) * 5.0)
 			draw_texture_rect(cosmos, Rect2(area.get_center() - sz * kk * 0.5 + drift, sz * kk), false, Color(1, 1, 1, k))
 			return
 		draw_rect(arena.grow(500.0), Color(0.02, 0.01, 0.05, k))
