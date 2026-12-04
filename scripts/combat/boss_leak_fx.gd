@@ -1252,7 +1252,7 @@ class Body extends Node2D:
 		_hit = 1.0
 
 	func _flip() -> bool:
-		return face < 0.0 and (mood == 1 or pose.begins_with("punch") or pose == "fly_0") and not _cur.begins_with("base_melt")
+		return face < 0.0 and (mood == 1 or pose.begins_with("punch") or pose.begins_with("clash") or pose == "fly_0") and not _cur.begins_with("base_melt")
 
 	func hand_r() -> Vector2:
 		return Vector2(26, -118) + Vector2(0, 46).rotated(-arm_r) * scale_k
@@ -1647,11 +1647,18 @@ class FlowTrail extends Node2D:
 
 ## Grietas de la dimensión dibujadas sobre la pantalla. `level` sube con cada choque (0..5).
 class DimensionRift extends CanvasLayer:
+	## La realidad se agrieta con cada choque y al final se rompe como vidrio.
+	## Con arte de grokbot: boss_leak_fxcrack_0..3 (pantalla agrietada en 4 etapas, se dibuja cubriendo la
+	## pantalla con el centro en el primer impacto) y boss_leak_fxglass_0..7 (pedazos que salen volando).
 	var level := 0.0
 	var t := 0.0
 	var _c: Control
-	var _cracks: Array = []   # [puntos (PackedVector2Array), color del borde]
-	var _shards: Array = []   # [polígono, velocidad, giro]
+	var _cracks: Array = []   # [puntos (PackedVector2Array), color del borde]   (sin arte)
+	var _shards: Array = []   # [polígono, velocidad, giro]                       (sin arte)
+	var _glass: Array = []    # [pos, vel, rot, giro, cuadro, tamaño]              (con arte)
+	var _center := Vector2(640, 360)
+	var _hit := 0.0           ## destello al agrietarse
+	var _broken := -1.0       ## tiempo desde que se rompió (-1 = entera)
 
 	func _ready() -> void:
 		layer = 4
@@ -1661,8 +1668,17 @@ class DimensionRift extends CanvasLayer:
 		_c.draw.connect(_paint)
 		add_child(_c)
 
+	static func has_art() -> bool:
+		return Spr.tex("boss_leak_fxcrack_0") != null
+
 	## Agrega grietas que salen de `at` (coordenadas de pantalla).
 	func crack(at: Vector2, n: int = 4) -> void:
+		if level <= 0.0:
+			_center = at
+		_hit = 1.0
+		level += 1.0
+		if has_art():
+			return
 		for i in n:
 			var a := randf() * TAU
 			var pts := PackedVector2Array([at])
@@ -1672,10 +1688,20 @@ class DimensionRift extends CanvasLayer:
 				p += Vector2(cos(a), sin(a)) * randf_range(40, 110)
 				pts.append(p)
 			_cracks.append([pts, [Color(0.55, 0.85, 1.0), Color(0.6, 1.0, 0.6), Color(0.85, 0.6, 1.0)][randi() % 3]])
-		level += 1.0
 
-	## Rompe todo: la pantalla se parte en pedazos que se caen (ver VoidRealm detrás).
+	## Rompe todo: la pantalla se parte en pedazos que salen volando (ver VoidRealm detrás).
 	func shatter() -> void:
+		_broken = 0.0
+		_hit = 1.0
+		_cracks.clear()
+		level = 6.0
+		if has_art() or Spr.tex("boss_leak_fxglass_0") != null:
+			for i in 34:
+				var dir := Vector2.from_angle(randf() * TAU)
+				var start := _center + dir * randf_range(0, 380) + Vector2(randf_range(-80, 80), randf_range(-60, 60))
+				_glass.append([start, (start - _center).normalized() * randf_range(260, 900) + Vector2(0, -120), randf() * TAU,
+					randf_range(-6, 6), randi() % 8, randf_range(70, 190)])
+			return
 		for i in 26:
 			var c := Vector2(randf_range(0, 1280), randf_range(0, 720))
 			var poly := PackedVector2Array()
@@ -1683,11 +1709,12 @@ class DimensionRift extends CanvasLayer:
 				var a := TAU * j / 5.0 + randf_range(-0.3, 0.3)
 				poly.append(c + Vector2(cos(a), sin(a)) * randf_range(40, 110))
 			_shards.append([poly, Vector2(randf_range(-120, 120), randf_range(-60, 40)), randf_range(-2, 2), c])
-		_cracks.clear()
-		level = 6.0
 
 	func _process(delta: float) -> void:
 		t += delta
+		_hit = move_toward(_hit, 0.0, delta * 2.5)
+		if _broken >= 0.0:
+			_broken += delta
 		for s in _shards:
 			s[1] = (s[1] as Vector2) + Vector2(0, 600.0 * delta)
 			var off: Vector2 = s[1] * delta
@@ -1695,9 +1722,41 @@ class DimensionRift extends CanvasLayer:
 			for i in poly.size():
 				poly[i] += off
 			s[0] = poly
+		for g in _glass:
+			g[1] = (g[1] as Vector2) + Vector2(0, 700.0 * delta)
+			g[0] = (g[0] as Vector2) + (g[1] as Vector2) * delta
+			g[2] = float(g[2]) + float(g[3]) * delta
 		_c.queue_redraw()
 
+	## Dibuja un cuadro de pantalla completa centrado en el impacto, cubriendo toda la pantalla.
+	func _full(tex: Texture2D, a: float, grow: float = 1.0) -> void:
+		var sz := tex.get_size()
+		var k := maxf(1280.0 / sz.x, 720.0 / sz.y) * 1.25 * grow
+		var off := (_center - Vector2(640, 360)) * 0.6
+		var rect := Rect2(Vector2(640, 360) + off - sz * k * 0.5, sz * k)
+		_c.draw_texture_rect(tex, rect, false, Color(1, 1, 1, a))
+
 	func _paint() -> void:
+		if has_art():
+			if _broken < 0.0 and level > 0.0:
+				var stage := clampi(int((level - 1.0) / 2.0 + 0.01), 0, 2)
+				var tex := Spr.tex("boss_leak_fxcrack_%d" % stage)
+				if tex:
+					# los rayos de las grietas parpadean
+					_full(tex, 0.82 + 0.18 * sin(t * 23.0) + 0.3 * _hit, 1.0 + 0.04 * _hit)
+			elif _broken >= 0.0 and _broken < 0.45:
+				var tex2 := Spr.tex("boss_leak_fxcrack_3")
+				if tex2:
+					_full(tex2, 1.0 - _broken / 0.45, 1.0 + _broken * 0.6)
+		for g in _glass:
+			var gt := Spr.tex("boss_leak_fxglass_%d" % int(g[4]))
+			if gt == null:
+				continue
+			var gs := gt.get_size()
+			var gk := float(g[5]) / maxf(gs.x, gs.y)
+			_c.draw_set_transform(g[0], g[2], Vector2(gk, gk))
+			_c.draw_texture(gt, -gs * 0.5)
+			_c.draw_set_transform(Vector2.ZERO)
 		for cr in _cracks:
 			var pts: PackedVector2Array = cr[0]
 			var col: Color = cr[1]
@@ -1712,11 +1771,61 @@ class DimensionRift extends CanvasLayer:
 			_c.draw_polyline(closed, Color(1, 1, 1, 0.9), 2.0)
 
 
+## Efecto de pantalla completa con arte (boss_leak_fx<nombre>_<0..n>), p. ej. líneas de velocidad.
+class ScreenFx extends CanvasLayer:
+	var fx_name := "speed"
+	var frames := 4
+	var fps := 18.0
+	var life := 0.45
+	var alpha := 0.9
+	var t := 0.0
+	var _c: Control
+
+	static func play(parent: Node, name: String, life_s: float = 0.45, a: float = 0.9) -> Node:
+		if Spr.tex("boss_leak_fx%s_0" % name) == null or parent == null:
+			return null
+		var s := ScreenFx.new()
+		s.fx_name = name
+		s.life = life_s
+		s.alpha = a
+		parent.add_child(s)
+		return s
+
+	func _ready() -> void:
+		layer = 5
+		_c = Control.new()
+		_c.size = Vector2(1280, 720)
+		_c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_c.draw.connect(_paint)
+		add_child(_c)
+
+	func _process(delta: float) -> void:
+		t += delta
+		if t >= life:
+			queue_free()
+		_c.queue_redraw()
+
+	func _paint() -> void:
+		var tex := Spr.tex("boss_leak_fx%s_%d" % [fx_name, int(t * fps) % frames])
+		if tex == null:
+			return
+		var sz := tex.get_size()
+		var k := maxf(1280.0 / sz.x, 720.0 / sz.y) * 1.08
+		var a := alpha * clampf((life - t) / 0.15, 0.0, 1.0)
+		_c.draw_texture_rect(tex, Rect2(Vector2(640, 360) - sz * k * 0.5, sz * k), false, Color(1, 1, 1, a))
+
+
 ## La dimensión rota: fondo negro con estrellas, rayos verdes/azules y rocas flotando. Tapa la arena.
 class VoidRealm extends Node2D:
 	var arena: Rect2
 	var k := 0.0
 	var t := 0.0
+	static var _cos_tex: Texture2D = null
+
+	static func _cosmos() -> Texture2D:
+		if _cos_tex == null and ResourceLoader.exists("res://assets/sprites/arenas/arena_leak_cosmos.png"):
+			_cos_tex = load("res://assets/sprites/arenas/arena_leak_cosmos.png")
+		return _cos_tex
 	var _stars: Array = []
 	var _rocks: Array = []
 
@@ -1733,6 +1842,15 @@ class VoidRealm extends Node2D:
 
 	func _draw() -> void:
 		if k <= 0.0:
+			return
+		var cosmos := _cosmos()
+		if cosmos:
+			# fondo del espacio (grokbot): cubre la arena y se mueve lento, como si flotara
+			var sz := cosmos.get_size()
+			var area := arena.grow(340.0)
+			var kk := maxf(area.size.x / sz.x, area.size.y / sz.y)
+			var drift := Vector2(sin(t * 0.15) * 30.0, cos(t * 0.11) * 18.0)
+			draw_texture_rect(cosmos, Rect2(area.get_center() - sz * kk * 0.5 + drift, sz * kk), false, Color(1, 1, 1, k))
 			return
 		draw_rect(arena.grow(500.0), Color(0.02, 0.01, 0.05, k))
 		for s in _stars:
@@ -1832,7 +1950,10 @@ class StarRain extends Node2D:
 			_acc += delta * rate
 			while _acc >= 1.0:
 				_acc -= 1.0
+				# caen de todo el cielo en diagonal (de arriba a la derecha) hacia el grupo
 				var start := from + Vector2(randf_range(-60, 60), randf_range(-30, 30))
+				if U.has_fx("starfall"):
+					start = target + Vector2(randf_range(-200, 700), randf_range(-760, -520))
 				var aim := target + Vector2(randf_range(-70, 70), randf_range(-40, 30))
 				_p.append([start, (aim - start).normalized() * randf_range(700, 1000), randf()])
 		var i := 0
@@ -1840,7 +1961,10 @@ class StarRain extends Node2D:
 			var e: Array = _p[i]
 			e[0] = (e[0] as Vector2) + (e[1] as Vector2) * delta
 			if (e[0] as Vector2).distance_to(target) < 50.0 or (e[0] as Vector2).y > target.y + 60.0:
-				if blocked and randf() < 0.4:
+				if U.has_fx("starfall"):
+					if randf() < (0.55 if blocked else 0.35):
+						FxAnim.play(get_parent(), "starfall", e[0], 120.0 if blocked else 90.0, 0.3, false, 13, Vector2i(4, 7))
+				elif blocked and randf() < 0.4:
 					LFx.burst(get_parent(), e[0], Color(0.9, 0.95, 1.0), 3, 200.0, 0.8, 0.3)
 				_p.remove_at(i)
 				continue
@@ -1854,6 +1978,8 @@ class StarRain extends Node2D:
 			var p: Vector2 = e[0] - global_position
 			var v: Vector2 = e[1]
 			var col := Color.from_hsv(0.55 + 0.25 * float(e[2]), 0.25, 1.0)
+			if U.fx(self, "starfall", int(t * 14.0 + float(e[2]) * 8.0) % 4, p, 150.0, v.angle() - PI * 0.5, Color.WHITE, false, true):
+				continue
 			if U.fx(self, "clash", 4 + (int(t * 12.0 + float(e[2]) * 8.0) % 4), p, 38.0, v.angle() - PI * 0.5, Color.WHITE, false, true):
 				continue
 			draw_line(p - v.normalized() * 26.0, p, Color(col, 0.4), 5.0)

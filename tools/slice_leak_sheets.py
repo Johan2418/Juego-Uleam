@@ -77,7 +77,14 @@ FX_SHEETS = {
     "boss_leak_fx_void8": ("void", True, [(range(4), "center"), (range(4, 8), "center")]),
     "boss_leak_fx_splash8": ("splash", False, ALL),
     "boss_leak_fx_clash8": ("clash", True, [(range(4), "center"), (range(4, 8), "ground")]),
+    # final rehecho (GROKBOT_BOSS_LEAK_FINAL.md)
+    "boss_leak_fx_impact8": ("impact", True, ALL),
+    "boss_leak_fx_glass8": ("glass", False, ALL),
+    "boss_leak_fx_starfall8": ("starfall", True, [(range(4), "ground"), (range(4, 8), "center")]),
 }
+## Efectos de pantalla completa (rejilla 2x2): cada celda entera, con el fondo transparente, a FULL_W px de ancho.
+FULL_SHEETS = {"boss_leak_fx_speed4": ("speed", True), "boss_leak_fx_crack4": ("crack", False)}
+FULL_W = 960
 
 
 def slice_moves() -> None:
@@ -289,8 +296,54 @@ def slice_atk() -> None:
         print("boss_sudo_fx_shield8: listo")
 
 
+def slice_full() -> None:
+    for sheet, (short, magenta) in FULL_SHEETS.items():
+        path = SRC / f"{sheet}.png"
+        if not path.exists():
+            continue
+        rgb = np.asarray(Image.open(path).convert("RGB"))
+        h, w = rgb.shape[:2]
+        fg_all = ~S.bg_mask(rgb)
+        for i in range(4):
+            cx, cy = i % 2, i // 2
+            x0, y0, x1, y1 = cx * w // 2 + 6, cy * h // 2 + 6, (cx + 1) * w // 2 - 6, (cy + 1) * h // 2 - 6
+            m = np.zeros_like(fg_all)
+            m[y0:y1, x0:x1] = fg_all[y0:y1, x0:x1]
+            k = FULL_W / float(x1 - x0)
+            img = S.shrink(rgb, m, (x0, y0, x1, y1), k, magenta)
+            Image.fromarray(img, "RGBA").save(OUT / f"boss_leak_fx{short}_{i}.png")
+        print(f"{sheet}: listo")
+
+
+## Forma definitiva lanzándose al choque (4x1): misma escala que su idle_0 (el cuadro 3, forcejeando de pie).
+def slice_clash() -> None:
+    path = SRC / "boss_leak_legend_clash4.png"
+    if not path.exists():
+        return
+    rgb = np.asarray(Image.open(path).convert("RGB"))
+    fg = ~S.bg_mask(rgb)
+    masks = S.cells(fg, 4, 1, 400)
+    idle = Image.open(OUT / "boss_leak_legend_idle_0.png").getbbox()
+    ref = S.main_box(masks[2])
+    k = (idle[3] - idle[1]) * 0.95 / float(ref[3] - ref[1])
+    for i, m in enumerate(masks):
+        if not m.any():
+            continue
+        box = S.main_box(m)
+        fx = S.feet_x(m, box)
+        img = S.clean_halo(S.shrink(rgb, m, box, k))
+        h, w = img.shape[:2]
+        ax = (fx - box[0]) * k
+        half = int(np.ceil(max(ax, w - ax))) + 1
+        canvas = np.zeros((h, half * 2, 4), dtype=np.uint8)
+        ox = int(round(half - ax))
+        canvas[:, ox:ox + w] = img
+        Image.fromarray(canvas, "RGBA").save(OUT / f"boss_leak_legend_clash_{i}.png")
+    print(f"legend clash4: factor {k:.3f}")
+
+
 def copy_arenas() -> None:
-    for n in ("arena_leak.png", "arena_leak_caos.png"):
+    for n in ("arena_leak.png", "arena_leak_caos.png", "arena_leak_cosmos.png"):
         if (ARENA_SRC / n).exists():
             shutil.copy(ARENA_SRC / n, ARENA_OUT / n)
             print("arena", n)
@@ -299,6 +352,12 @@ def copy_arenas() -> None:
 if __name__ == "__main__":
     if sys.argv[1:] == ["atk"]:
         slice_atk()
+        sys.exit(0)
+    if sys.argv[1:] == ["final"]:
+        slice_fx()
+        slice_full()
+        slice_clash()
+        copy_arenas()
         sys.exit(0)
     OUT.mkdir(parents=True, exist_ok=True)
     PORTRAIT_OUT.mkdir(parents=True, exist_ok=True)
@@ -309,3 +368,5 @@ if __name__ == "__main__":
     slice_moves()
     slice_fx()
     slice_atk()
+    slice_full()
+    slice_clash()

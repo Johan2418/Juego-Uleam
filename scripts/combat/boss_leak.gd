@@ -129,6 +129,8 @@ var _dmg_acc := 0
 var _shield := false
 var _melted := false
 var _cinema: Array = []
+var _clash_home := Vector2.ZERO          ## dónde se para el jefe en el choque de puños
+var _actor_home: Array = []              ## dónde se para el grupo en el choque
 var extinguishers: Array = []
 var body: Fx.Body
 var _bubble: Bubble
@@ -1593,16 +1595,22 @@ func _start_final() -> void:
 	Final.title(self, "SIN LÍMITE DE MEMORIA", Color(0.85, 0.9, 1.0), "copió el poder más grande que encontró", 1.8)
 	if not await _wait(1.4, tok):
 		return
-	# los jugadores corren a encararlo
-	var meet := global_position + Vector2(0, 150)
-	await Epic.run_group(_actors, Epic.spots(_actors, meet, 90.0), 520.0)
+	# frente a frente de lado (como en la referencia): el jefe a la izquierda, el grupo a la derecha
+	var cy := arena_rect.get_center().y + 60.0
+	_clash_home = Vector2(arena_rect.get_center().x - 230.0, cy)
+	_tw(self, "global_position", _clash_home, 0.5)
+	body.face = 1.0
+	var meet := Vector2(arena_rect.get_center().x + 230.0, cy)
+	await Epic.run_group(_actors, _col_spots(meet), 520.0)
 	if tok != _tok:
 		return
+	_actor_home = []
 	for a in _actors:
 		if is_instance_valid(a):
-			Epic.face(a, _core() - (a as Node2D).global_position)
-	Epic.cam_zoom(get_tree(), 1.2, 0.4)
-	Epic.cam_focus(get_tree(), global_position + Vector2(0, 60))
+			_actor_home.append((a as Node2D).global_position)
+			Epic.face(a, Vector2.LEFT)
+	Epic.cam_zoom(get_tree(), 1.25, 0.4)
+	Epic.cam_focus(get_tree(), Vector2(arena_rect.get_center().x, cy - 70.0))
 	body.pose = ""
 	_say("¡CHOQUE!", Color(1, 0.4, 0.3), 1.0)
 	_rift = Fx.DimensionRift.new()
@@ -1628,23 +1636,51 @@ func _start_final() -> void:
 	await _stardust(tok)
 
 
+## El grupo en columna (uno detrás de otro hacia la derecha) para el choque de lado.
+func _col_spots(at: Vector2) -> Array:
+	var out: Array = []
+	for i in _actors.size():
+		out.append(at + Vector2(i * 46.0, (i % 2) * 40.0 - 20.0 * float(i > 0)))
+	return out
+
+
+## Pose del choque: usa boss_leak_legend_clash_N (grokbot) o la de golpe más parecida.
+func _clash_pose(n: int) -> String:
+	if Fx.Spr.tex("boss_leak_legend_clash_%d" % n) != null:
+		return "clash_%d" % n
+	return ["punch_0", "punch_1", "punch_1", "roar_0"][n]
+
+
+## Onda del choque en el punto de contacto (arte "impact"; si no existe, la explosión de choque).
+func _impact_fx(at: Vector2, i: int, push: float) -> void:
+	if Fx.U.has_fx("impact"):
+		Fx.FxAnim.play(get_parent(), "impact", at, 300.0 + i * 30.0, 0.16, false, 12, Vector2i(0, 3))
+		get_tree().create_timer(0.16).timeout.connect(func() -> void:
+			Fx.FxAnim.play(get_parent(), "impact", at, 340.0 + i * 30.0, push, false, 12, Vector2i(4, 5))
+			get_tree().create_timer(push).timeout.connect(func() -> void:
+				Fx.FxAnim.play(get_parent(), "impact", at, 360.0 + i * 30.0, 0.25, false, 12, Vector2i(6, 7))))
+		return
+	var cf := Fx.ClashFx.new()
+	get_parent().add_child(cf)
+	cf.global_position = at
+	Fx.LFx.ring(get_parent(), at, Color(0.85, 0.9, 1.0), 380.0 + i * 60.0, 0.5, 12.0)
+
+
+## Un choque: el jefe se lanza con el puño y el personaje con su ataque; chocan EN EL MEDIO.
+## Acierto = empuje con la onda (aros y anillos), grietas en la realidad y ambos salen despedidos.
+## Fallo = el puño del jefe pasa y golpea al grupo.
 func _clash(i: int, tok: int) -> bool:
-	var fist := Fx.Fist.new()
-	var target := Vector2.ZERO
+	var home := _clash_home
+	var front: Vector2 = _actor_home[0] if not _actor_home.is_empty() else home + Vector2(460, 0)
+	var mid := (home + front) * 0.5
+	var contact := mid + Vector2(0, -70)          # a la altura de los puños
+	# preparación: el jefe se agacha con el puño atrás; el grupo se pone en guardia
+	body.face = 1.0
+	body.pose = _clash_pose(0)
+	_charge_fx(_core() + Vector2(-30, 10), 0.4, 120.0)
 	for a in _actors:
 		if is_instance_valid(a):
-			target += (a as Node2D).global_position
-	target = target / maxf(1.0, _actors.size()) + Vector2(0, -30)
-	fist.dir = (target - _core()).normalized()
-	get_parent().add_child(fist)
-	fist.global_position = _core() + Vector2((i % 2) * 30.0 - 15.0, 10)
-	_cinema.append(fist)
-	# carga el puño (cada vez más rápido)
-	_tw(fist, "glow", 1.0, 0.3)
-	_tw(body, "lean", -0.25 if i % 2 == 0 else 0.25, 0.25)
-	body.face = signf(fist.dir.x) if absf(fist.dir.x) > 0.05 else 1.0
-	body.pose = "punch_0" if i % 2 == 0 else "punch_2"
-	_charge_fx(fist.global_position, 0.4, 110.0)
+			Epic.face(a, Vector2.LEFT)
 	if not await _wait(0.35, tok):
 		return false
 	var dur: float = CLASH_DUR[i]
@@ -1652,47 +1688,77 @@ func _clash(i: int, tok: int) -> bool:
 		{"dur": dur, "win_from": 0.6, "win_to": 0.9, "col": Color(0.85, 0.9, 1.0), "sub": "Golpea cuando el aro llegue al verde"})
 	_cinema.append(q)
 	Engine.time_scale = 0.5
+	# los dos se lanzan a la vez y llegan al medio justo en la ventana del QTE
+	var reach_t := dur * 0.75 * 0.5
+	body.pose = _clash_pose(1)
 	var ftw := create_tween()
-	ftw.tween_property(fist, "reach", 0.75, dur * 0.75 * 0.5).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	ftw.tween_callback(func() -> void: body.pose = "punch_1" if i % 2 == 0 else "punch_3")
+	ftw.tween_property(self, "global_position", mid + Vector2(-70, 0), reach_t).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	_tweens.append(ftw)
+	var dests: Array = []
+	for k in _actor_home.size():
+		dests.append(mid + Vector2(44.0 + k * 40.0, (_actor_home[k] as Vector2).y - front.y))
+	Epic.run_group(_actors, dests, (front.x - mid.x) / maxf(0.1, reach_t) * 1.05, true)
 	q.pressed.connect(func() -> void:
 		for a in _actors:
 			if is_instance_valid(a):
-				Epic.act(a, "attack", _core() - (a as Node2D).global_position))
+				Epic.act(a, "attack", Vector2.LEFT))
 	var ok: bool = await q.done
 	Engine.time_scale = 1.0
 	if tok != _tok:
 		return false
-	var mid := fist.global_position + fist.dir * (20.0 + 90.0 * 0.8 + 30.0)
 	if ok:
-		fist.reach = 0.85
-		var cf := Fx.ClashFx.new()
-		get_parent().add_child(cf)
-		cf.global_position = mid
-		Epic.flash(get_parent(), Color.WHITE, 0.45, 0.3)
-		Fx.LFx.ring(get_parent(), mid, Color(0.85, 0.9, 1.0), 380.0 + i * 60.0, 0.5, 12.0)
-		Fx.LFx.ring(get_parent(), mid, Color(0.5, 0.8, 1.0), 260.0, 0.4, 6.0)
-		Epic.speed_lines(get_parent(), 0.4, Color(1, 1, 1, 0.55))
-		Epic.word(get_parent(), mid + Vector2(0, -60), "¡CHOQUE!", Color(1, 1, 0.8), 38 + i * 4)
-		Epic.cam_punch(get_tree(), 0.06 + i * 0.01, 0.3)
-		GameFeel.hit_stop(get_tree(), 0.14)
-		_shake(8.0 + i * 2.0, 0.4)
+		# CONTACTO: congelado, onda con aros y anillos, líneas de velocidad, zoom y grietas
+		global_position = mid + Vector2(-70, 0)
+		body.pose = _clash_pose(2)
+		for a in _actors:
+			if is_instance_valid(a):
+				Epic.act(a, "attack", Vector2.LEFT)
+		var push := 0.45 + i * 0.05
+		_impact_fx(contact, i, push)
+		Epic.flash(get_parent(), Color.WHITE, 0.5, 0.25)
+		if Fx.ScreenFx.play(get_parent(), "speed", push + 0.3, 0.85) == null:
+			Epic.speed_lines(get_parent(), push + 0.3, Color(1, 1, 1, 0.55))
+		Epic.word(get_parent(), contact + Vector2(0, -110), "¡CHOQUE!", Color(1, 1, 0.8), 38 + i * 4)
+		GameFeel.hit_stop(get_tree(), 0.16)
+		Epic.cam_zoom(get_tree(), 1.45 + i * 0.04, 0.12)
+		Epic.cam_focus(get_tree(), contact)
 		if is_instance_valid(_rift):
-			_rift.crack(_screen(mid), 3 + i)
+			_rift.crack(_screen(contact), 3 + i)
+		# empuje: los dos forcejean (temblor), el metal vibra
+		var t0 := 0.0
+		while t0 < push:
+			if tok != _tok:
+				return false
+			_shake(5.0 + i * 1.5, 0.06)
+			body.hurt_wobble()
+			await get_tree().create_timer(0.06).timeout
+			t0 += 0.06
+		# salen despedidos hacia atrás
+		body.pose = _clash_pose(3)
+		Epic.cam_punch(get_tree(), 0.07 + i * 0.01, 0.3)
+		_shake(10.0 + i * 2.0, 0.4)
+		var back := create_tween()
+		back.tween_property(self, "global_position", home, 0.35).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+		_tweens.append(back)
+		Epic.run_group(_actors, _actor_home, 1300.0, true)
+		Epic.cam_zoom(get_tree(), 1.25, 0.35)
+		Epic.cam_focus(get_tree(), Vector2(mid.x, mid.y - 70.0))
 	else:
-		_tw(fist, "reach", 1.25, 0.08)
-		await get_tree().create_timer(0.08).timeout
-		Epic.big_hit(get_parent(), target, Color(1, 0.4, 0.3), 6.0)
-		Epic.word(get_parent(), target + Vector2(0, -70), "¡AUCH!", Color(1, 0.45, 0.4), 34)
+		# el puño del jefe pasa de largo y le pega al grupo
+		var through := create_tween()
+		through.tween_property(self, "global_position", mid + Vector2(40, 0), 0.1)
+		_tweens.append(through)
+		await get_tree().create_timer(0.1).timeout
+		Epic.big_hit(get_parent(), contact + Vector2(80, 30), Color(1, 0.4, 0.3), 6.0)
+		Epic.word(get_parent(), contact + Vector2(80, -40), "¡AUCH!", Color(1, 0.45, 0.4), 34)
 		_cine_hurt(2, _core())
 		_shake(6.0, 0.3)
-	await get_tree().create_timer(0.35).timeout
+		Epic.run_group(_actors, _actor_home, 900.0, true)
+		var ret := create_tween()
+		ret.tween_property(self, "global_position", home, 0.4).set_delay(0.15)
+		_tweens.append(ret)
+	await get_tree().create_timer(0.45).timeout
 	body.pose = ""
-	if is_instance_valid(fist):
-		var back := create_tween()
-		back.tween_property(fist, "modulate:a", 0.0, 0.2)
-		back.tween_callback(fist.queue_free)
 	return tok == _tok
 
 
