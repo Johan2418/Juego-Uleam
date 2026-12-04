@@ -15,6 +15,7 @@ const ACCENT := {
 	"deadbeef": Color(1.0, 0.3, 0.2), "bsod": Color(0.3, 0.6, 1.0), "div0": Color(1.0, 0.78, 0.2),
 	"syntax": Color(0.45, 0.9, 0.55), "stack": Color(1.0, 0.6, 0.15), "judge": Color(0.9, 0.3, 0.3),
 	"tex": Color(1.0, 0.3, 1.0), "kp": Color(1.0, 0.65, 0.2), "sudo": Color(0.3, 0.9, 0.6),
+	"leak": Color(0.8, 0.86, 0.95),
 }
 ## Multijugador: segundos que el compañero tiene que quedarse al lado para levantar a un caído.
 const REVIVE_TIME := 2.0
@@ -85,6 +86,14 @@ const BOSSES := {
 		"win": "> SESIÓN TERMINADA",
 		"floor": "auditorio",
 	},
+	## Historia, boss nº 1 (Lab. de cómputo de la FACCI). No está en el Salón: se pelea desde fcvt_interior.gd.
+	"leak": {
+		"script": "res://scripts/combat/boss_leak.gd",
+		"name": "MEMORY LEAK",
+		"title": ["> FATAL: MEMORY LEAK", "El metal que copia todo lo que ve", "FCVT · Lab. de cómputo de la FACCI"],
+		"win": "> MEMORIA LIBERADA",
+		"floor": "lab",
+	},
 }
 
 ## Boss de esta arena ("deadbeef", "bsod", "div0", "syntax", "stack", "judge", "tex", "kp" o "sudo").
@@ -96,7 +105,7 @@ const ARENA := Rect2(-520, -330, 1040, 660)
 ## Música de cada boss: <boss>_p1/_p2/_p3 (una por fase, cada vez más intensa), _win al vencerlo y lose.ogg al perder.
 ## Generada por tools/boss_music.py. La fase 1 trae una intro de 2 compases y hace loop desde aquí (segundos).
 const MUSIC_DIR := "res://assets/audio/bosses/"
-const MUSIC_INTRO := {"deadbeef": 3.2, "bsod": 4.0, "div0": 3.75, "syntax": 3.8095, "stack": 3.3333, "judge": 4.0678, "tex": 2.4, "kp": 3.2877, "sudo": 3.4783}
+const MUSIC_INTRO := {"deadbeef": 3.2, "bsod": 4.0, "div0": 3.75, "syntax": 3.8095, "stack": 3.3333, "judge": 4.0678, "tex": 2.4, "kp": 3.2877, "sudo": 3.4783, "leak": 3.3333}
 const MUSIC_DB := -6.0
 const WALL := 40.0
 
@@ -108,6 +117,9 @@ static var story: bool = false
 ## Escena a la que se vuelve con Esc / al terminar (Estrellas perdidas: el Salón).
 static var return_scene: String = CAMPUS_SCENE
 const Dialogue := preload("res://scripts/story/dialogue.gd")
+const SudoHelp := preload("res://scripts/combat/sudo_help.gd")
+## Ayudas de Sudo (modo Historia, cuando están desbloqueadas).
+var _help: Node
 
 var player: CharacterBody2D
 ## 1 o 2 jugadores (player = el primero).
@@ -194,6 +206,8 @@ func _ready() -> void:
 	_boss_hud.visible = false
 	_hud_layer.add_child(_boss_hud)
 	boss.connect("hp_changed", _on_boss_hp)
+	if boss_kind != "sudo" and SudoHelp.unlocked():
+		_help = SudoHelp.attach(self)
 	boss.connect("phase_changed", _on_phase)
 	boss.connect("stunned", _on_stunned)
 	boss.connect("staggered", _on_staggered)
@@ -477,6 +491,11 @@ func _start_fight() -> void:
 
 
 func _music_stream(part: String, loop: bool, loop_from: float = 0.0) -> AudioStream:
+	# Un boss puede elegir su variante (p. ej. Memory Leak: la música de la fase cambia según su forma).
+	if boss and is_instance_valid(boss) and boss.has_method("music_variant"):
+		var v: String = boss.call("music_variant", part)
+		if v != "" and ResourceLoader.exists(MUSIC_DIR + boss_kind + "_" + v + ".ogg"):
+			part = v
 	var path: String = MUSIC_DIR + boss_kind + "_" + part + ".ogg"
 	if part == "lose":
 		path = MUSIC_DIR + "lose.ogg"
@@ -554,7 +573,13 @@ func _music_end(part: String) -> void:
 	p.play()
 
 
+var _last_boss_hp := -1
+
+
 func _on_boss_hp(hp: int, max_hp: int) -> void:
+	if _help and _last_boss_hp > hp:
+		_help.call("on_damage", _last_boss_hp - hp)
+	_last_boss_hp = hp
 	_bar.value = 100.0 * hp / max_hp
 	if _chip_tw and _chip_tw.is_valid():
 		_chip_tw.kill()
@@ -621,7 +646,7 @@ func _on_stunned() -> void:
 const CRIT_DMG := 3
 ## Distancia a la que el golpe crítico deja al personaje del centro de cada boss (tamaño del boss).
 const CRIT_RADIUS := {"deadbeef": 125.0, "bsod": 105.0, "div0": 115.0, "syntax": 100.0, "stack": 135.0,
-	"judge": 115.0, "tex": 100.0, "kp": 110.0, "sudo": 62.0}
+	"judge": 115.0, "tex": 100.0, "kp": 110.0, "sudo": 62.0, "leak": 85.0}
 var _crit_busy := false
 
 
@@ -705,8 +730,10 @@ func _check_team_down() -> void:
 
 func _lose() -> void:
 	_over = true
-	if story:
+	if story and boss_kind == "sudo":
 		load(STORY_COLISEUM).entry = "after_lose"
+	elif story:
+		load(STORY_INTERIOR).entry = boss_kind + "_lose"
 	boss.call("pause_ai")
 	_music_end("lose")
 	_fighting = false
@@ -808,6 +835,7 @@ const TIPS := {
 	"tex": "mírala para petrificarla; si le das la espalda, avanza a saltos.",
 	"kp": "rompe la cámara que está al aire (luz roja) para dejarlo sin señal.",
 	"sudo": "aprende sus tres fases; en el ASTRA, el QTE no perdona.",
+	"leak": "golpea un extintor de CO2 cuando esté cerca: congelado recibe doble daño y, si le pegas fuerte, se hace añicos. Pisa sus gotas antes de que vuelvan a él.",
 }
 
 
@@ -827,10 +855,14 @@ func _unhandled_input(event: InputEvent) -> void:
 
 ## Coliseo de la Historia (se carga en tiempo de ejecución para no hacer un preload circular).
 const STORY_COLISEUM := "res://scripts/story/story_coliseum.gd"
+const STORY_INTERIOR := "res://scripts/story/fcvt_interior.gd"
 
 
 ## Historia: Sudo se queda en pie, dice que estás listo y se vuelve al coliseo (la historia sigue).
 func _story_victory(rank: String, secs: int) -> void:
+	if boss_kind == "leak":
+		await _story_victory_leak(rank, secs)
+		return
 	GameState.story_set("sudo_beaten", true)
 	GameState.story_set("tutorial_done", true)
 	Epic.cam_zoom(get_tree(), 1.15, 0.8)
@@ -857,9 +889,36 @@ func _story_victory(rank: String, secs: int) -> void:
 	get_tree().change_scene_to_file(return_scene)
 
 
+## Historia: venciste a MEMORY LEAK con Sudo; él te explica las AYUDAS y se vuelve al laboratorio.
+func _story_victory_leak(rank: String, secs: int) -> void:
+	GameState.story_set("leak_beaten", true)
+	GameState.story_set("help_sudo", true)
+	await get_tree().create_timer(0.8).timeout
+	var d: Node = Dialogue.say(self, [
+		["SUDO", "Listo. Proceso terminado. Rango %s en %d:%02d, nada mal para tu primer jefe de verdad." % [rank, secs / 60, secs % 60], "proud"],
+		["SUDO", "Esa cosa se escapó del servidor del laboratorio... y no creo que sea la única.", "serious"],
+		["SUDO", "Desde ahora, si una pelea se pone fea, pulsa {help} y vendré a echarte una mano con Terra, Luna o Sol.", "smile"],
+		["SUDO", "Eso sí: necesito recargar entre ayuda y ayuda. Mira el icono de abajo a la izquierda.", "neutral"],
+	])
+	await d.finished
+	load(STORY_INTERIOR).entry = "leak_win"
+	var layer := CanvasLayer.new()
+	layer.layer = 40
+	add_child(layer)
+	var fade := ColorRect.new()
+	fade.color = Color(0, 0, 0, 0)
+	fade.size = Vector2(1280, 720)
+	fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(fade)
+	var tw := fade.create_tween()
+	tw.tween_property(fade, "color:a", 1.0, 0.8)
+	await tw.finished
+	get_tree().change_scene_to_file(return_scene)
+
+
 ## "R reintentar · Esc volver" o "Start reintentar · Select volver" según el control.
 func _end_keys(word: String) -> String:
-	return "%s %s  ·  %s %s" % [GameState.btn("retry"), word, GameState.btn("back"), "volver al coliseo" if story else "volver al salón"]
+	return "%s %s  ·  %s %s" % [GameState.btn("retry"), word, GameState.btn("back"), ("volver al laboratorio" if boss_kind == "leak" else "volver al coliseo") if story else "volver al salón"]
 
 
 ## Piso de invernadero/laboratorio (provisional).
@@ -895,6 +954,9 @@ class Floor extends Node2D:
 		if style == "auditorio":
 			_auditorio()
 			return
+		if style == "lab":
+			_lab()
+			return
 		draw_rect(arena.grow(140.0), Color(0.16, 0.18, 0.17))
 		var tile := 48.0
 		var y := arena.position.y
@@ -922,6 +984,48 @@ class Floor extends Node2D:
 			draw_rect(Rect2(mx + 5, arena.position.y - 87, 60, 34), Color(0.15, 0.05, 0.05))
 			draw_string(ThemeDB.fallback_font, Vector2(mx + 5, arena.position.y - 64), "ERROR", HORIZONTAL_ALIGNMENT_CENTER, 60, 12, Color(1, 0.3, 0.25))
 		draw_rect(arena, Color(0.1, 0.12, 0.1), false, 4.0)
+
+	## Laboratorio de cómputo de la FACCI: piso gris claro, pared con pizarra, pantallas y racks de servidores.
+	func _lab() -> void:
+		draw_rect(arena.grow(140.0), Color(0.1, 0.11, 0.13))
+		var tile := 48.0
+		var y := arena.position.y
+		var row := 0
+		while y < arena.end.y:
+			var x := arena.position.x
+			var col := 0
+			while x < arena.end.x:
+				var c := Color(0.7, 0.72, 0.74) if (row + col) % 2 == 0 else Color(0.64, 0.66, 0.69)
+				draw_rect(Rect2(x, y, minf(tile, arena.end.x - x), minf(tile, arena.end.y - y)), c)
+				x += tile
+				col += 1
+			y += tile
+			row += 1
+		# pared crema con franja, pizarra al centro y racks a la derecha
+		draw_rect(Rect2(arena.position.x - 40, arena.position.y - 100, arena.size.x + 80, 100), Color(0.88, 0.87, 0.82))
+		draw_rect(Rect2(arena.position.x - 40, arena.position.y - 56, arena.size.x + 80, 8), Color(0.2, 0.45, 0.3))
+		var cx := arena.get_center().x
+		draw_rect(Rect2(cx - 120, arena.position.y - 92, 240, 70), Color(0.95, 0.96, 0.97))
+		draw_rect(Rect2(cx - 120, arena.position.y - 92, 240, 70), Color(0.4, 0.4, 0.42), false, 3.0)
+		var f := ThemeDB.fallback_font
+		draw_string(f, Vector2(cx - 110, arena.position.y - 64), "malloc() sin free()...", HORIZONTAL_ALIGNMENT_LEFT, 220, 14, Color(0.2, 0.3, 0.7))
+		for i in 3:
+			var rx := arena.end.x - 210 + i * 62
+			draw_rect(Rect2(rx, arena.position.y - 96, 54, 92), Color(0.12, 0.13, 0.15))
+			for j in 6:
+				draw_rect(Rect2(rx + 6, arena.position.y - 88 + j * 14, 42, 8), Color(0.2, 0.22, 0.25))
+				draw_circle(Vector2(rx + 44, arena.position.y - 84 + j * 14), 2, Color(0.3, 1.0, 0.4) if (i + j) % 3 else Color(1, 0.3, 0.2))
+		# charcos de metal que se escapan del rack
+		for i in 3:
+			var p := Vector2(arena.end.x - 180 + i * 50, arena.position.y + 6 + i * 4)
+			draw_circle(p, 10 + i * 3, Color(0.55, 0.58, 0.63))
+			draw_circle(p + Vector2(-3, -2), 4, Color(0.95, 0.97, 1.0))
+		for i in 2:
+			var mx := arena.position.x + 120 + i * 220
+			draw_rect(Rect2(mx, arena.position.y - 88, 80, 50), Color(0.1, 0.1, 0.12))
+			draw_rect(Rect2(mx + 5, arena.position.y - 83, 70, 40), Color(0.05, 0.12, 0.2))
+			draw_string(f, Vector2(mx + 6, arena.position.y - 60), "LEAK!", HORIZONTAL_ALIGNMENT_CENTER, 68, 12, Color(1, 0.35, 0.3))
+		draw_rect(arena, Color(0.25, 0.27, 0.3), false, 4.0)
 
 	## Quirófano: baldosas blancas y verde agua, cortinas, lámparas y monitores.
 	func _hospital() -> void:

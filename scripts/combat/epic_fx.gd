@@ -6,7 +6,8 @@ extends RefCounted
 ##   Anim: efecto animado por cuadros de grokbot (assets/sprites/bosses/<boss>/boss_<boss>_<prefijo>_0..7);
 ##     si la hoja no está, quien lo use dibuja su versión por código (Anim.ok()).
 ##   Qte: "timing" (aro que se cierra), "mash" (machacar), "sequence" (botones en orden),
-##     "rhythm" (varios aros al ritmo). Usa su propio reloj (sirve en cámara lenta) y en multijugador
+##     "rhythm" (varios aros al ritmo), "hold" (mantener pulsado sin soltar `limit` s; soltar vacía la
+##     guardia) y "press" (pulsar el botón antes de `limit`). Usa su propio reloj (sirve en cámara lenta) y en multijugador
 ##     vale el botón de cualquiera de los dos.
 ##   climax(boss, pasos): encadena QTE con cámara lenta, barras de cine y zoom. Devuelve true si se ganó.
 ## Sin class_name: cargar con preload("res://scripts/combat/epic_fx.gd").
@@ -972,7 +973,7 @@ class Qte extends CanvasLayer:
 	signal done(ok: bool)
 	signal pressed
 
-	const KEYS := ["action_primary", "action_secondary", "parry", "roll", "ultimate"]
+	const KEYS := ["action_primary", "action_secondary", "parry", "roll", "ultimate", "help"]
 
 	var mode := "timing"
 	var action := "action_primary"
@@ -989,6 +990,7 @@ class Qte extends CanvasLayer:
 	var seq: Array = []       ## sequence: acciones en orden
 	var beats: Array = []     ## rhythm: segundos (desde el inicio) en que hay que pulsar
 	var window := 0.16        ## rhythm: margen (s) alrededor de cada pulso
+	var holding := false      ## hold: si se está manteniendo ahora
 	var result := 0
 	var _i := 0               ## sequence / rhythm: siguiente
 	var _tt := 0.0
@@ -1062,6 +1064,26 @@ class Qte extends CanvasLayer:
 							_finish(true)
 					else:
 						_finish(false)
+				elif _tt > limit:
+					_finish(false)
+			"hold":
+				holding = auto == 1 or Input.is_action_pressed(action)
+				if holding:
+					meter = minf(1.0, meter + 0.6 * dt)
+				else:
+					meter = maxf(0.0, meter - 1.6 * dt)
+				if _tt < 0.05 and meter < 0.5:
+					meter = 1.0
+				if meter <= 0.0:
+					_finish(false)
+				elif _tt >= limit:
+					_finish(true)
+				if holding and fmod(_tt, 0.25) < dt:
+					_flash = 0.6
+			"press":
+				if (auto == 1 and _tt > 0.3) or _just(action):
+					_press()
+					_finish(true)
 				elif _tt > limit:
 					_finish(false)
 			"rhythm":
@@ -1145,6 +1167,21 @@ class Qte extends CanvasLayer:
 					_button(Vector2(x, 0), _key(str(seq[i])), cc, 1.15 if i == _i and result == 0 else 0.9)
 				var left2 := maxf(0.0, limit - _tt) if result == 0 else 0.0
 				_c.draw_string(f, Vector2(-200, 70), "%.1f s" % left2, HORIZONTAL_ALIGNMENT_CENTER, 400, 16, Color(1, 1, 1, 0.8))
+			"hold":
+				var bw2 := 400.0
+				_c.draw_rect(Rect2(-bw2 * 0.5, 52, bw2, 22), Color(0, 0, 0, 0.75))
+				_c.draw_rect(Rect2(-bw2 * 0.5, 52, bw2 * meter, 22), col.lightened(0.2) if meter > 0.3 else Color(1, 0.35, 0.3))
+				_c.draw_rect(Rect2(-bw2 * 0.5, 52, bw2, 22), Color(1, 1, 1, 0.8), false, 2.0)
+				_c.draw_string(f, Vector2(-bw2 * 0.5, 47), "GUARDIA", HORIZONTAL_ALIGNMENT_LEFT, bw2, 14, Color(1, 1, 1, 0.8))
+				var left3 := maxf(0.0, limit - _tt) if result == 0 else 0.0
+				_c.draw_string(f, Vector2(-bw2 * 0.5, 96), "aguanta %.1f s" % left3, HORIZONTAL_ALIGNMENT_CENTER, bw2, 16, Color(1, 1, 1, 0.8))
+				_button(Vector2.ZERO, _key(action), rc, 1.0 + (0.1 * sin(_tt * 30.0) if holding else 0.0))
+			"press":
+				var pulse := 1.0 + 0.18 * absf(sin(_tt * 6.0))
+				_c.draw_arc(Vector2.ZERO, 44.0 * pulse, 0, TAU, 40, Color(rc, 0.6), 4.0)
+				_button(Vector2.ZERO, _key(action), rc, pulse)
+				var left4 := maxf(0.0, limit - _tt) if result == 0 else 0.0
+				_c.draw_string(f, Vector2(-200, 80), "%.1f s" % left4, HORIZONTAL_ALIGNMENT_CENTER, 400, 16, Color(1, 1, 1, 0.8))
 			"rhythm":
 				# los pulsos se acercan por una línea hacia el botón
 				_c.draw_line(Vector2(-380, 0), Vector2(0, 0), Color(1, 1, 1, 0.3), 3.0)
