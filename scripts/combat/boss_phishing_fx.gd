@@ -1278,7 +1278,6 @@ class WhaleInterior extends Node2D:
 	var t := 0.0
 	var _beam := 0.0
 	var _acid_cd := {}
-	var _data: Array = []          ## datos robados flotando: [pos, vel, tipo]
 	var _bg: Texture2D
 
 	func _ready() -> void:
@@ -1303,8 +1302,6 @@ class WhaleInterior extends Node2D:
 		organ.boss = boss
 		add_child(organ)
 		organ.position = Vector2(0, -10)
-		for i in 9:
-			_data.append([Vector2(randf_range(-560, 560), randf_range(-300, 300)), Vector2(randf_range(-14, 14), randf_range(-8, 8)), i % 3])
 
 	## Lo que queda libre de jugos (se achica al cerrarse las paredes).
 	func inner() -> Rect2:
@@ -1336,8 +1333,6 @@ class WhaleInterior extends Node2D:
 					if int(p.get("hp")) > 1:
 						p.call("take_hit", 1, pos + Vector2(0, 10), true)
 				(p as Node2D).global_position += (safe.get_center() - pos).normalized() * 60.0 * delta
-		for d in _data:
-			d[0] += d[1] * delta
 		queue_redraw()
 
 	func _draw() -> void:
@@ -1347,19 +1342,8 @@ class WhaleInterior extends Node2D:
 			draw_texture_rect(tex, view, false)
 		else:
 			draw_rect(view, Color(0.25, 0.05, 0.12))
-		# datos robados flotando (contraseñas y tarjetas genéricas, sin marcas)
+		# (los datos robados: sobres, llaves, tarjetas y candados ya vienen pintados en el fondo)
 		var f := ThemeDB.fallback_font
-		for d in _data:
-			var p: Vector2 = d[0]
-			var a := 0.35 + 0.2 * sin(t * 2.0 + p.x)
-			if int(d[2]) == 0:
-				draw_rect(Rect2(p, Vector2(70, 22)), Color(0.1, 0.15, 0.2, a))
-				draw_string(f, p + Vector2(6, 16), "******", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.7, 0.95, 1.0, a + 0.2))
-			elif int(d[2]) == 1:
-				draw_rect(Rect2(p, Vector2(56, 36)), Color(0.85, 0.8, 0.55, a))
-				draw_rect(Rect2(p + Vector2(0, 8), Vector2(56, 7)), Color(0.15, 0.15, 0.15, a))
-			else:
-				draw_string(f, p, "user@...", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.8, 1.0, 0.9, a + 0.15))
 		# paredes que se cierran y jugos en el borde
 		var lr := rect.position - global_position
 		var r := Rect2(lr, rect.size)
