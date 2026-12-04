@@ -349,6 +349,13 @@ func _coop_hooks(arena: Node) -> void:
 	await _wait_state(boss, ["hidden", "idle"], 5.0)
 	boss.set("_cd", 99.0)
 	_god(arena)
+	# icono de la ayuda de Sudo con 2 paneles de jugador: no tapa ninguno
+	var help: Node = arena.get("_help")
+	if help == null:
+		help = SudoHelp.attach(arena)
+	await _wait(0.5)
+	var spot: Vector2 = help.get("_hud").get("PANEL_SPOT")
+	_check("co-op: el icono de Sudo no tapa los paneles de los jugadores", spot.x - 38.0 > 14.0 + 380.0 and spot.x + 200.0 < 1280.0 - 14.0 - 380.0)
 	Epic.EpicAuto.v = 0
 	var hooked: Dictionary = boss.get("hooked")
 	boss.call("hook", ps[0])
