@@ -99,6 +99,11 @@ func call_sudo(kind: String = "") -> void:
 	var b := _boss()
 	if b == null or busy:
 		return
+	# durante el final de un jefe (su propia secuencia con Sudo) no se puede llamar
+	if str(b.get("state")) == "final":
+		if _hud:
+			_hud.deny = 1.0
+		return
 	busy = true
 	charge = 0.0
 	uses += 1
@@ -291,6 +296,8 @@ class Bubble extends Node2D:
 
 ## Icono de la ayuda (abajo a la izquierda): retrato de Sudo, anillo de carga y el botón.
 class Hud extends CanvasLayer:
+	## Centro del icono: a la derecha del panel del jugador 1 (14 + 380 + 14 + radio 38), centrado en su alto.
+	const PANEL_SPOT := Vector2(446, 654)
 	var help: Node
 	var deny := 0.0
 	var _c: Control
@@ -312,7 +319,9 @@ class Hud extends CanvasLayer:
 	func _paint() -> void:
 		if help == null:
 			return
-		var c := Vector2(54, 640) + Vector2(sin(deny * 30.0) * 5.0 * deny, 0)
+		# justo a la derecha del panel del jugador 1 (player_hud.gd: x 14, ancho 380, alto 104, abajo a la
+		# izquierda); el panel del jugador 2 (cooperativo) está abajo a la derecha, así que no se tapan.
+		var c := PANEL_SPOT + Vector2(sin(deny * 30.0) * 5.0 * deny, 0)
 		var k: float = help.charge
 		var full: bool = help.ready_now()
 		var t: float = help.t

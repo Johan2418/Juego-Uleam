@@ -119,7 +119,16 @@ J ataque leve (combo) · K especial (cooldown) · L parry · Espacio ultimate (m
 
 ---
 
-## 5. Estado actual (2026-12-02)
+## 5. Estado actual (2026-12-04)
+
+**BOSS 2 DE LA HISTORIA: PHISHING (2026-12-03/04, rama `boss-phishing`, SIN PR todavía):** pez abisal (rape) del tanque cilíndrico del Lab. de biología marina (`lab_bio`, Ciencias del Mar). Diseño `docs/superpowers/specs/2026-12-03-boss-phishing-design.md`, plan `docs/superpowers/plans/2026-12-03-boss-phishing.md` (9 tareas, todas hechas). Resumen jugable en `referencias_animacion/GUIA_BOSSES.md` (sección "Historia 2. PHISHING").
+- `scripts/combat/boss_phishing.gd` + `boss_phishing_fx.gd` (sin class_name). F1 escondido en el tanque (pez a 0,7 de escala dentro del vidrio; asoma para atacar, escondido no recibe daño); F2 revienta el vidrio y la sala se inunda en 20 s (`water_level`; el jugador tiene `water_mult` = 0,85 aparte de `speed_mult`); F3 WHALING inflado x2 (`body.scale_mult`), a oscuras (`Fx.Darkness`, nodo del mundo a z 25: por debajo de los textos flotantes y de los HUD), fondo `_caos`.
+- Señuelos (`Fx.Lure`, grupo `phishing_lure`): falsos titilan a destiempo + sombra de anzuelo (el hilo de los sprites se recorta al dibujar). Falso = ENGANCHADO (`hooked`, `Fx.HookLine`, QTE machacar; fallo = mordida 3 que no mata desde la vida llena; el compañero corta el hilo a golpes). Peceras (`Fx.Aquarium`, recarga 12 s) → `light_up(4.0)`: pudre los falsos y ENCANDILA (x1,5, estado `dazed`).
+- Final (`_start_final`): te traga a `Fx.WhaleInterior` (en el mundo en (0, 2000), arte `arena_phishing_whale.png`; paredes que se cierran en 40 s, ácido que deja en 1 PV, órgano de 30 PV; `outside_light()` desde la pecera del compañero) → 3 choques de mandíbulas → AYUDA → Sudo ("Regla número uno: no hagas clic en el enlace.") + ASTRA (reusa `SudoAlly`/`Astro`/`AstraOrb` de `boss_leak_fx.gd`). `sudo_help.gd` bloquea `call_sudo` en `final`.
+- Historia: `fcvt_interior.gd` tiene ahora `ROOM_BOSS` por sala (kind, anchor, trigger_row/trigger_radius, return_row, intro, rematch, marker); lab_comp = leak igual que antes, lab_bio = phishing (110 px del tanque). `boss_arena.gd` `_story_victory_phishing` guarda solo `phishing_beaten` y vuelve a lab_bio (`entry = "phishing_win"`).
+- También en esta rama: el icono de la ayuda de Sudo se movió a la derecha del panel del jugador 1 (antes lo tapaba, en todos los jefes de la Historia).
+- Arte: `python tools/slice_phishing_sheets.py --src <carpeta _entregas_runway>` (62 archivos, verify 62/62). Música: falta (`phishing_p1..p3/_win/_roar.ogg`); sin ella la arena no da errores.
+- Bots: `ztest/phishing_test.tscn` (103/103; corre a 60 FPS por el QTE automático), `ztest/leak_test.tscn` 31/31, `ztest/story_test.tscn` 26/26. Video `Claude outputs/phishing_combate.mp4` (1:39, hecho con `ztest/phishing_video.tscn` + ffmpeg). Backups: `Claude outputs/phishing_backup_2026-12-03/`.
 
 **BOSS 1 DE LA HISTORIA: MEMORY LEAK (2026-12-02 noche, hilo del boss, rama `boss-memory-leak`, PR #4):** metal líquido gris (inspirado en el T-1000) en el lab de cómputo de la FACCI (`lab_comp`). Al subir hacia el frente del aula (fila 8.5) o acercarse a la mancha de metal junto a los racks empieza el encuentro → arena `boss_test.tscn` con `BossArena.boss_kind = "leak"`, `story = true`.
 - `scripts/combat/boss_leak.gd` + `boss_leak_fx.gd`. 6 FORMAS (3 al azar por pelea, `forms`): heroe (Zelda), agente (Valorant: Chamber/Jett), campeon (LoL: Taric/Lux/Akali/Ornn), aguijon (Hollow Knight: Hornet/caballerito), vengador (Marvel), bio (Resident Evil). No se transforma en ellos: el metal hace homenajes a sus armas y ataques (sin nombres ni arte de marca). Cambio de fase (`_morph`): se derrite, fluye en espiral, se levanta, brilla y lanza el ataque de fase de la nueva forma (`PHASE_ATK`).
@@ -176,6 +185,8 @@ J ataque leve (combo) · K especial (cooldown) · L parry · Espacio ultimate (m
 ---
 
 ## 6. Trabajo en curso / siguiente paso
+
+**PHISHING (2026-12-04):** las 9 tareas del plan hechas y commiteadas en la rama `boss-phishing` (sin push ni PR: el coordinador los hace después de que Johan confirme). SIGUIENTE: Johan lo prueba en el editor (reabrir el proyecto para importar), push + PR "Boss 2 de Historia: PHISHING (Ciencias del Mar)"; luego música (`tools/boss_music.py`) y sonidos del jefe.
 
 **MEMORY LEAK (2026-12-02 ~22:10):** código y bot listos (ver sección 5), PR #4 abierto. Sprites de grokbot ya integrados (23:40). SIGUIENTE: Johan prueba en el editor (reabrir el proyecto para importar; sobre todo los tiempos de los QTE del final). Luego: música y sonidos del leak, enemigos por zona.
 
@@ -281,6 +292,10 @@ J ataque leve (combo) · K especial (cooldown) · L parry · Espacio ultimate (m
 ---
 
 ## 7. Bitácora
+
+### 2026-12-04 — Boss 2 de la Historia: PHISHING
+- Rama `boss-phishing`, plan de 9 tareas: recorte de hojas (62/62), registro y esqueleto, F1-F2 (tanque, ataques, inundación), señuelos y anzuelo, peceras/luz/encandilado, F3 WHALING y oscuridad, final dentro de la ballena con Sudo, encuentro en lab_bio. Arreglos en el camino: pez dentro de un tanque más grande, `water_mult` propio, oscuridad por debajo de los textos, icono de Sudo fuera del panel del jugador.
+- Nuevos: `tools/slice_phishing_sheets.py`, `scripts/combat/boss_phishing.gd`, `boss_phishing_fx.gd`, `ztest/phishing_test.*`, `ztest/phishing_video.*`. Tocados: `boss_arena.gd`, `boss_arena_fx.gd`, `boss_hud.gd`, `boss_sprites.gd`, `boss_barrage.gd`, `player.gd`, `sudo_help.gd`, `fcvt_interior.gd`. Bots: phishing 103/103, leak 31/31, story 26/26. Video `Claude outputs/phishing_combate.mp4`.
 
 ### 2026-12-02 — Boss 1 de la Historia: MEMORY LEAK + ayudas de Sudo
 - 12-03 15:00: hojas de grokbot ronda 3 integradas (144 cuadros de ataque + cúpula de Sudo). Bot 31/31, video v4.
