@@ -21,15 +21,19 @@ En `referencias_animacion/_entregas_runway/bosses/` (el fondo en `_entregas_runw
 ## Progreso
 
 ### A · Choque de puños
-- [ ] `boss_leak_legend_clash4.png` — Forma definitiva del jefe lanzándose a chocar el puño (4 poses, 4x1).
-- [ ] `boss_leak_fx_impact8.png` — Onda del choque en el punto de contacto: aros de luz cruzados y anillos dorados (8 cuadros).
-- [ ] `boss_leak_fx_speed4.png` — Líneas de velocidad radiales de anime para toda la pantalla (4 cuadros en bucle).
+- [x] `boss_leak_legend_clash4.png` — Forma definitiva del jefe lanzándose a chocar el puño (4 poses, 4x1).
+- [x] `boss_leak_fx_impact8.png` — Onda del choque en el punto de contacto: aros de luz cruzados y anillos dorados (8 cuadros).
+- [x] `boss_leak_fx_speed4.png` — Líneas de velocidad radiales de anime para toda la pantalla (4 cuadros en bucle).
 ### B · La dimensión se rompe
-- [ ] `boss_leak_fx_crack4.png` — Pantalla agrietándose como vidrio morado con rayos, en 4 etapas (la última se rompe).
-- [ ] `boss_leak_fx_glass8.png` — 8 pedazos sueltos de vidrio dimensional morado que salen volando.
+- [x] `boss_leak_fx_crack4.png` — Pantalla agrietándose como vidrio morado con rayos, en 4 etapas (la última se rompe).
+- [x] `boss_leak_fx_glass8.png` — 8 pedazos sueltos de vidrio dimensional morado que salen volando.
 ### C · Lluvia estelar
-- [ ] `arena_leak_cosmos.png` — Fondo del espacio cósmico tras romper la dimensión (va en _entregas_runway/arenas/).
-- [ ] `boss_leak_fx_starfall8.png` — 1-4 rayo de luz que cae (bucle), 5-8 estallido cian al impactar.
+- [x] `arena_leak_cosmos.png` — Fondo del espacio cósmico tras romper la dimensión (va en _entregas_runway/arenas/).
+- [x] `boss_leak_fx_starfall8.png` — 1-4 rayo de luz que cae (bucle), 5-8 estallido cian al impactar.
 
 ## Notas de grokbot
 (resumen al terminar: herramienta usada en cada imagen y qué falló)
+- legend_clash4, fx_impact8, fx_crack4, fx_glass8, arena_leak_cosmos y fx_starfall8: ChatGPT al primer intento.
+- fx_speed4: ChatGPT al segundo intento (el primero tenía rosa/lila en las rayas sobre fondo magenta).
+- No hizo falta Gemini ni hubo [!]. Ningún resultado copia personajes, logos, texto ni interfaz de la Imagen 2. Chats borrados.
+- Detalles menores: impact8 tiene unos puntitos rosados en los últimos cuadros y starfall8 algunos píxeles violeta-magenta en los cuadros 7 y 8 (revisar el recorte por color). En crack4 el cuadro 1 es pequeño y las grietas grandes llegan al borde de su celda, como pide el prompt (llenan la pantalla).

@@ -23,15 +23,23 @@ Que los ataques de SUDO se vean más épicos: una hoja de poses de poder del bos
 
 
 ### E · Poses de poder (8 poses, 4x2)
-- [ ] `boss_sudo_power8.png` — Poses de poder (cargar, gritar, embestida en el aire, golpe al piso, invocar, lanzar, forcejeo y victoria). Misma escala que las poses anteriores.
+- [x] `boss_sudo_power8.png` — Poses de poder (cargar, gritar, embestida en el aire, golpe al piso, invocar, lanzar, forcejeo y victoria). Misma escala que las poses anteriores.
 
 ### F · Efectos animados (8 cuadros cada uno, 4x2, en orden)
-- [ ] `boss_sudo_fx_bolt8.png` — Rayo verde de Supabase (fondo MAGENTA, no menta).
-- [ ] `boss_sudo_fx_fire8.png` — Explosión de fuego (supernova, placas tectónicas).
-- [ ] `boss_sudo_fx_cosmic8.png` — Explosión cósmica (golpe final del ASTRA).
-- [ ] `boss_sudo_fx_sun8.png` — Sol cargando (1-4) y disparando la llamarada (5-8).
-- [ ] `boss_sudo_fx_data8.png` — Estallido digital (Cmd+K, aterrizaje del Tab, golpe de Edge Function).
+- [x] `boss_sudo_fx_bolt8.png` — Rayo verde de Supabase (fondo MAGENTA, no menta).
+- [x] `boss_sudo_fx_fire8.png` — Explosión de fuego (supernova, placas tectónicas).
+- [x] `boss_sudo_fx_cosmic8.png` — Explosión cósmica (golpe final del ASTRA).
+- [x] `boss_sudo_fx_sun8.png` — Sol cargando (1-4) y disparando la llamarada (5-8).
+- [x] `boss_sudo_fx_data8.png` — Estallido digital (Cmd+K, aterrizaje del Tab, golpe de Edge Function).
 
 ## Notas de grokbot
 (resumen al terminar: herramienta usada en cada hoja y qué falló)
+
+Cada hoja se hizo en un chat nuevo, y todos los chats se borraron al terminar.
+- E `power8`: se hizo en ChatGPT al segundo intento. En el primero el clicker cambiaba de mano en la pose 3. Johan la aprobó. El menta sale algo más claro (aprox. #8EF1AA).
+- F `fx_bolt8`: se hizo en ChatGPT al primer intento, con fondo magenta. Los cuadros 1 a 4 tocan el borde superior y el anillo del cuadro 5 queda muy cerca del borde izquierdo y del cuadro 6.
+- F `fx_fire8`: se hizo en ChatGPT al primer intento y no tiene problemas.
+- F `fx_cosmic8`: en la primera ronda ChatGPT la sacó 2 veces con fondo blanco y Gemini se negó. En el reintento, ChatGPT volvió a usar fondo blanco y, al pedirle en el mismo chat que lo cambiara a menta, salió bien (aprox. #88F3A0). Los cuadros no tienen todos el mismo tamaño: el 4 es mucho más grande y queda pegado al borde superior.
+- F `fx_sun8`: en los 2 intentos de ChatGPT las llamas de los cuadros 6 y 7 invadían la celda vecina, así que se hizo en Gemini (2528x1696, convertida de JPEG a PNG). Al cuadro 5 le falta la llamarada hacia la derecha.
+- F `fx_data8`: se hizo en ChatGPT al primer intento. Algunos cuadritos salen huecos y el anillo del cuadro 4 queda muy cerca del borde derecho.
 

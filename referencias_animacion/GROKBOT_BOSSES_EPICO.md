@@ -19,36 +19,43 @@ Dos hojas de EFECTOS ANIMADOS por boss (8 cuadros cada una, en orden de animaci�
 ## Progreso
 
 ### 0xDEADBEEF
-- [ ] `boss_deadbeef_fx_toxic8.png` — Explosión de gas tóxico verde (impactos fuertes).
-- [ ] `boss_deadbeef_fx_core8.png` — Explosión del núcleo: chispas rojas, humo y piezas de metal (clímax).
+- [x] `boss_deadbeef_fx_toxic8.png` — Explosión de gas tóxico verde (impactos fuertes).
+- [x] `boss_deadbeef_fx_core8.png` — Explosión del núcleo: chispas rojas, humo y piezas de metal (clímax).
 
 ### B.S.O.D.
-- [ ] `boss_bsod_fx_shock8.png` — Descarga eléctrica azul (impactos fuertes).
-- [ ] `boss_bsod_fx_pulse8.png` — Latido: onda roja de corazón (clímax, desfibrilación).
+- [x] `boss_bsod_fx_shock8.png` — Descarga eléctrica azul (impactos fuertes).
+- [x] `boss_bsod_fx_pulse8.png` — Latido: onda roja de corazón (clímax, desfibrilación).
 
 ### #DIV/0!
-- [ ] `boss_div0_fx_coins8.png` — Explosión de monedas de oro (impactos fuertes).
-- [ ] `boss_div0_fx_crash8.png` — Crash: estallido rojo con billetes y vidrio (clímax).
+- [x] `boss_div0_fx_coins8.png` — Explosión de monedas de oro (impactos fuertes).
+- [x] `boss_div0_fx_crash8.png` — Crash: estallido rojo con billetes y vidrio (clímax).
 
 ### SYNTAX ERROR
-- [ ] `boss_syntax_fx_chalk8.png` — Explosión de polvo de tiza blanca (impactos fuertes).
-- [ ] `boss_syntax_fx_ink8.png` — Salpicadura de tinta roja de corrección (clímax).
+- [x] `boss_syntax_fx_chalk8.png` — Explosión de polvo de tiza blanca (impactos fuertes).
+- [x] `boss_syntax_fx_ink8.png` — Salpicadura de tinta roja de corrección (clímax).
 
 ### STACK OVERFLOW
-- [ ] `boss_stack_fx_rubble8.png` — Escombros y polvo de concreto (impactos fuertes).
-- [ ] `boss_stack_fx_weld8.png` — Chispas de soldadura (clímax, derrumbe).
+- [x] `boss_stack_fx_rubble8.png` — Escombros y polvo de concreto (impactos fuertes).
+- [x] `boss_stack_fx_weld8.png` — Chispas de soldadura (clímax, derrumbe).
 
 ### 403 FORBIDDEN
-- [ ] `boss_judge_fx_gavel8.png` — Golpe de mazo: onda dorada (impactos fuertes).
-- [ ] `boss_judge_fx_seal8.png` — Sello de lacre rojo que estalla (clímax, ¡OBJECIÓN!).
+- [x] `boss_judge_fx_gavel8.png` — Golpe de mazo: onda dorada (impactos fuertes).
+- [x] `boss_judge_fx_seal8.png` — Sello de lacre rojo que estalla (clímax, ¡OBJECIÓN!).
 
 ### MISSING TEXTURE
-- [ ] `boss_tex_fx_glitch8.png` — Estallido glitch magenta y negro (impactos fuertes).
-- [ ] `boss_tex_fx_marble8.png` — Mármol que se hace pedazos (clímax).
+- [x] `boss_tex_fx_glitch8.png` — Estallido glitch magenta y negro (impactos fuertes).
+- [x] `boss_tex_fx_marble8.png` — Mármol que se hace pedazos (clímax).
 
 ### KERNEL PANIC
-- [ ] `boss_kp_fx_flame8.png` — Llamarada de flambé (impactos fuertes).
-- [ ] `boss_kp_fx_static8.png` — Estática de TV: sin señal (clímax, corte).
+- [x] `boss_kp_fx_flame8.png` — Llamarada de flambé (impactos fuertes).
+- [x] `boss_kp_fx_static8.png` — Estática de TV: sin señal (clímax, corte).
 
 ## Notas de grokbot
-(resumen al terminar: herramienta usada en cada hoja y qué falló)
+Ronda completa: 16/16 guardadas en `_entregas_runway/bosses/`.
+
+- `boss_deadbeef_fx_toxic8`: Gemini. ChatGPT falló 2 veces porque devolvía fondo blanco en lugar de magenta. Gemini lo sacó en magenta en un solo chat, aunque no a partir del prompt completo: la imagen salió de una petición corta mandada en el mismo chat. Los intentos fallidos están en el box, no en el proyecto.
+- `boss_deadbeef_fx_core8`: ChatGPT, 1 intento.
+- `boss_bsod_fx_shock8`, `boss_bsod_fx_pulse8`, `boss_div0_fx_crash8`, `boss_syntax_fx_chalk8`, `boss_stack_fx_weld8`, `boss_tex_fx_glitch8`: ChatGPT, 1 chat. Salieron con fondo blanco y se corrigieron con un mensaje de seguimiento en el mismo chat.
+- `boss_div0_fx_coins8`, `boss_syntax_fx_ink8`, `boss_stack_fx_rubble8`, `boss_judge_fx_gavel8`, `boss_judge_fx_seal8`, `boss_tex_fx_marble8`, `boss_kp_fx_flame8`, `boss_kp_fx_static8`: ChatGPT, 1 intento.
+- El menta sale un poco más claro que #A0EFA5. En shock8 y chalk8, uno de los cuadros de la fila de abajo queda cerca del borde izquierdo, pero sin salirse.
+- Se borraron todos los chats de imagen.

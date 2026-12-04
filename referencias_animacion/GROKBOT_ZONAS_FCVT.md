@@ -24,23 +24,26 @@ Las piezas de 4 salas: laboratorio de cómputo y auditorio (FACCI), invernadero 
 
 
 ### A · Pisos
-- [ ] `piso_lab.png`
-- [ ] `piso_alfombra.png`
-- [ ] `piso_madera.png`
-- [ ] `piso_grava.png`
-- [ ] `piso_ceramica.png`
+- [x] `piso_lab.png`
+- [x] `piso_alfombra.png`
+- [x] `piso_madera.png`
+- [x] `piso_grava.png`
+- [x] `piso_ceramica.png`
 
 ### B · Paredes
-- [ ] `pared_lab_comp.png`
-- [ ] `pared_auditorio.png`
-- [ ] `pared_invernadero.png`
-- [ ] `pared_lab_bio.png`
+- [x] `pared_lab_comp.png`
+- [x] `pared_auditorio.png`
+- [x] `pared_invernadero.png`
+- [x] `pared_lab_bio.png`
 
 ### C · Muebles
-- [ ] `props_lab_comp.png`
-- [ ] `props_auditorio.png`
-- [ ] `props_invernadero.png`
-- [ ] `props_lab_bio.png`
+- [x] `props_lab_comp.png`
+- [x] `props_auditorio.png`
+- [x] `props_invernadero.png`
+- [x] `props_lab_bio.png`
 
 ## Notas de grokbot
-(resumen al terminar: herramienta usada en cada imagen y qué falló)
+- 2026-12-02: todas se hicieron en ChatGPT (Plus), con una conversación nueva por imagen, los adjuntos en orden y el prompt sin cambios. Los chats se borraron al terminar. No hay [!].
+- Pisos (5): salieron al primer intento y llenan todo el cuadro.
+- Paredes (4): las 4 salieron con franjas blancas arriba y abajo. Grokbot las recortó, así que son tiras de 1254 px de ancho por 601-984 px de alto, no cuadradas. Empalman de izquierda a derecha. `pared_lab_comp` es el 2º intento de ChatGPT; Gemini se probó y salió peor.
+- Muebles (4 hojas): salieron al primer intento, cada una con 8 objetos separados sobre fondo menta y sin texto. En `props_lab_comp`, el escritorio del profesor trae una silla pegada detrás, dentro del mismo dibujo.

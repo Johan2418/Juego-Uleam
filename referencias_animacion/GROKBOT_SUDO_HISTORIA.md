@@ -23,10 +23,13 @@ Integración (la hace Claude): `python tools/slice_sudo_sheets.py` -> `assets/sp
 ## Progreso
 
 ### R · Retratos del diálogo (hacer primero y revisar con Johan)
-- [ ] `sudo_portraits6.png` — 6 bustos 3x2: neutral, sonrisa, serio, orgulloso, sorprendido, cansado.
+- [x] `sudo_portraits6.png` — 6 bustos 3x2: neutral, sonrisa, serio, orgulloso, sorprendido, cansado.
 
 ### G · Poses de guía (8 poses, 4x2)
-- [ ] `boss_sudo_guide8.png` — hablar x2, explicar, aplaudir x2, brazos cruzados, pulgar arriba, ¡ALTO! con la palma. Misma escala que las poses anteriores.
+- [x] `boss_sudo_guide8.png` — hablar x2, explicar, aplaudir x2, brazos cruzados, pulgar arriba, ¡ALTO! con la palma. Misma escala que las poses anteriores.
 
 ## Notas de grokbot
+
+- 2026-12-02: `sudo_portraits6.png` generado en ChatGPT (1er intento, 1536x1024). Gemini falló 2 veces antes (figuras fantasma). Pendiente revisión de parecido por Johan.
+- 2026-12-02: `boss_sudo_guide8.png` generado en ChatGPT (1er intento, 1536x1024, 4x2). Clicker en la mano izquierda de la imagen (no visible en aplaudir 1 y brazos cruzados); reloj en la muñeca derecha de la imagen. Sin texto ni globos.
 (resumen al terminar: herramienta usada en cada hoja y qué falló)
