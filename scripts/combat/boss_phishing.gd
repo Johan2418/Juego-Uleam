@@ -20,6 +20,10 @@ const Fx := preload("res://scripts/combat/boss_phishing_fx.gd")
 const Epic := preload("res://scripts/combat/epic_fx.gd")
 const Barrage := preload("res://scripts/combat/boss_barrage.gd")
 const Dialogue := preload("res://scripts/story/dialogue.gd")
+## Final: se reusan el aliado Sudo y el ASTRA del final del leak, el rayo de Sudo y los títulos de los finales.
+const LeakFx := preload("res://scripts/combat/boss_leak_fx.gd")
+const SudoFx := preload("res://scripts/combat/boss_sudo_fx.gd")
+const Final := preload("res://scripts/combat/boss_final.gd")
 
 signal hp_changed(hp: int, max_hp: int)
 signal phase_changed(phase: int, title: String)
@@ -84,6 +88,11 @@ const HOOK_LIMIT := 2.2
 const LIGHT_TIME := 4.0
 const DAZE_TIME := 3.0
 const DAZE_MULT := 1.5
+## Final dentro de la ballena.
+const SUDO_LINE := "Regla número uno: no hagas clic en el enlace."
+const INTERIOR_AT := Vector2(0, 2000)
+const CLASHES := 3
+const CLASH_DUR := [1.0, 0.9, 0.8]
 const HINT := "Ojo: si titila raro o tiene la sombra de un anzuelo debajo, es una trampa."
 
 var hp: int = MAX_HP
@@ -115,6 +124,15 @@ var _light: Fx.RoomLight
 ## Fase 3: capa de oscuridad (Fx.Darkness) y cuándo pegó el último ataque (las pruebas comparan con el aviso).
 var darkness: Fx.Darkness
 var _last_strike_ms := -1
+## Final: interior de la ballena, el jugador tragado y la cinemática.
+var interior: Fx.WhaleInterior
+var swallowed: Node2D
+var _cam_saved := {}
+var _cinema: Array = []
+var _actors: Array = []
+var _actor_home: Array = []
+var _clash_home := Vector2.ZERO
+var _ally: Node2D
 
 var _tok := 0
 var _cd := 1.0
@@ -421,6 +439,9 @@ func _apply_water() -> void:
 
 
 func _exit_tree() -> void:
+	# Esc o reintento en plena cinemática: el tiempo y las cámaras vuelven a la normalidad
+	Engine.time_scale = 1.0
+	_restore_cam()
 	for pl in _all_players():
 		if is_instance_valid(pl) and "water_mult" in pl:
 			pl.set("water_mult", 1.0)
@@ -1065,6 +1086,356 @@ func _atk_fake_help(tok: int) -> void:
 	_end_attack(tok)
 
 
+# =====================================================================================
+# FINAL: te traga -> órgano de luz -> te escupe -> choque de mandíbulas -> AYUDA -> SUDO + ASTRA
+# =====================================================================================
+
+func _arena() -> Node:
+	var a := get_parent()
+	return a if a != null and a.has_method("music_cue") else null
+
+
+func _music(part: String) -> void:
+	var a := _arena()
+	if a:
+		a.call("music_cue", part)
+
+
+func _boss_hud_visible(on: bool) -> void:
+	var a := get_parent()
+	var h: Variant = a.get("_boss_hud") if a else null
+	if h is Control and is_instance_valid(h):
+		(h as Control).visible = on
+
+
+func _clear_cinema() -> void:
+	Engine.time_scale = 1.0
+	for n in _cinema:
+		if is_instance_valid(n):
+			if n.has_method("close"):
+				n.call("close")
+			else:
+				n.queue_free()
+	_cinema.clear()
+
+
+## Cámara del tragado: sus límites pasan al interior (y se devuelven al salir).
+func _cam_to_interior(p: Node2D) -> void:
+	var cam := p.get_node_or_null("Camera2D") as Camera2D
+	if cam == null:
+		return
+	_cam_saved = {"cam": cam, "l": cam.limit_left, "t": cam.limit_top, "r": cam.limit_right, "b": cam.limit_bottom}
+	var v := Rect2(INTERIOR_AT - Fx.WhaleInterior.VIEW * 0.5, Fx.WhaleInterior.VIEW)
+	cam.limit_left = int(v.position.x)
+	cam.limit_top = int(v.position.y)
+	cam.limit_right = int(v.end.x)
+	cam.limit_bottom = int(v.end.y)
+	cam.reset_smoothing()
+
+
+func _restore_cam() -> void:
+	var cam: Variant = _cam_saved.get("cam")
+	if cam is Camera2D and is_instance_valid(cam):
+		(cam as Camera2D).limit_left = int(_cam_saved["l"])
+		(cam as Camera2D).limit_top = int(_cam_saved["t"])
+		(cam as Camera2D).limit_right = int(_cam_saved["r"])
+		(cam as Camera2D).limit_bottom = int(_cam_saved["b"])
+		(cam as Camera2D).reset_smoothing()
+	_cam_saved = {}
+
+
+## Daño de la cinemática: nunca mata (deja al menos 1 PV).
+func _final_hurt(amount: int, from: Vector2) -> void:
+	for a in _actors:
+		var pl := a as Node2D
+		if pl == null or not is_instance_valid(pl):
+			continue
+		var d := mini(amount, int(pl.get("hp")) - 1)
+		if d <= 0:
+			continue
+		pl.set("_iframes_left", 0.0)
+		pl.set("invulnerable", false)
+		pl.call("take_hit", d, from, true)
+
+
+## WHALING: abre la boca, aspira al objetivo y se lo traga; adentro, el órgano de luz.
+func _start_final() -> void:
+	_interrupt()
+	_release_hooks()
+	var tok := _tok
+	state = "final"
+	tank_open = false
+	_clear_world()
+	for l in get_tree().get_nodes_in_group("phishing_lure"):
+		l.queue_free()
+	dark = false
+	lit = false
+	_boss_hud_visible(false)
+	_music("final1")
+	var target: Node2D = _who() if _player_ok() else null
+	if target == null:
+		for p in _all_players():
+			if is_instance_valid(p):
+				target = p
+				break
+	swallowed = target
+	_say("¡TE TRAGO ENTERO!", Color(1, 0.35, 0.3), 1.4)
+	body.pose = "whale_inhale_0"
+	Final.title(self, "WHALING", ACCENT, "te tragó la ballena: rompe su órgano de luz", 1.6)
+	if target == null:
+		return
+	target.set_physics_process(false)
+	var tw := create_tween()
+	tw.tween_property(target, "global_position", _mouth(), 0.6).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	_tweens.append(tw)
+	if not await _wait(0.6, tok):
+		target.set_physics_process(true)
+		return
+	body.pose = "whale_gulp_0"
+	target.visible = false
+	_shake(10.0, 0.4)
+	Epic.flash(get_parent(), Color(0.1, 0.0, 0.05), 0.8, 0.4)
+	if not await _wait(0.4, tok):
+		target.visible = true
+		target.set_physics_process(true)
+		return
+	# adentro
+	interior = Fx.WhaleInterior.new()
+	interior.boss = self
+	interior.position = INTERIOR_AT
+	get_parent().add_child(interior)
+	target.global_position = interior.rect.get_center() + Vector2(-280, 60)
+	target.visible = true
+	target.set_physics_process(true)
+	_cam_to_interior(target)
+	body.pose = "whale_full_0"
+
+
+## El órgano se rompió: te escupe, se ilumina todo y empieza el clímax.
+func _organ_broken() -> void:
+	var tok := _tok
+	if is_instance_valid(interior):
+		interior.done = true
+	Epic.whiteout(get_parent(), Color.WHITE, 0.6, 0.1)
+	if not await _wait(0.3, tok):
+		return
+	_restore_cam()
+	body.pose = "whale_spit_0"
+	_shake(12.0, 0.5)
+	if is_instance_valid(swallowed):
+		var spot := _clamp_arena(global_position + Vector2(body.face * 260.0, 120.0), 80.0)
+		swallowed.global_position = _mouth()
+		var tw := create_tween()
+		tw.tween_property(swallowed, "global_position", spot, 0.45).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		_tweens.append(tw)
+	if is_instance_valid(interior):
+		interior.queue_free()
+	interior = null
+	# la sala se ilumina de golpe
+	if is_instance_valid(_light):
+		var lt := _light.create_tween()
+		lt.tween_property(_light, "level", 1.0, 0.1)
+		lt.tween_interval(0.6)
+		lt.tween_property(_light, "level", 0.0, 0.8)
+	Epic.flash(get_parent(), Color(0.8, 1.0, 1.0), 0.5, 0.5)
+	if not await _wait(0.6, tok):
+		return
+	await _climax(tok)
+
+
+func _climax(tok: int) -> void:
+	_music("final2")
+	var bars := Epic.cinema(get_parent())
+	_cinema.append(bars)
+	_actors = Epic.grab(get_tree())
+	var cy := arena_rect.get_center().y + 80.0
+	_clash_home = Vector2(arena_rect.get_center().x - 230.0, cy)
+	_tw(self, "global_position", _clash_home, 0.5)
+	body.face = 1.0
+	body.pose = ""
+	var meet := Vector2(arena_rect.get_center().x + 250.0, cy)
+	var spots: Array = []
+	for i in _actors.size():
+		spots.append(meet + Vector2(i * 50.0, (i % 2) * 40.0))
+	await Epic.run_group(_actors, spots, 520.0)
+	if tok != _tok:
+		return
+	_actor_home = []
+	for a in _actors:
+		if is_instance_valid(a):
+			_actor_home.append((a as Node2D).global_position)
+			Epic.face(a, Vector2.LEFT)
+	Epic.cam_zoom(get_tree(), 1.2, 0.4)
+	Epic.cam_focus(get_tree(), Vector2(arena_rect.get_center().x, cy - 90.0))
+	# 1) CHOQUE DE MANDÍBULAS
+	for i in CLASHES:
+		if not await _jaws_clash(i, tok):
+			return
+	# 2) PIDE AYUDA ({help})
+	var asked := false
+	while not asked:
+		if tok != _tok:
+			return
+		var q2 := Epic.qte(get_parent(), "press", "help", "¡PIDE AYUDA!", {"limit": 4.0, "col": Color(0.45, 1.0, 0.65), "sub": "Llama a Sudo"})
+		_cinema.append(q2)
+		asked = await q2.done
+		if tok != _tok:
+			return
+		if not asked:
+			_final_hurt(1, _mouth())
+	await _sudo_rescue(tok)
+
+
+## Un choque de mandíbulas: QTE de tiempo como los puños del leak. Acierto = choque; fallo = mordida (no mata).
+func _jaws_clash(i: int, tok: int) -> bool:
+	var home := _clash_home
+	var front: Vector2 = _actor_home[0] if not _actor_home.is_empty() else home + Vector2(480, 0)
+	var mid := (home + front) * 0.5
+	var contact := mid + Vector2(0, -90)
+	body.face = 1.0
+	body.pose = "whale_full_0"
+	if not await _wait(0.35, tok):
+		return false
+	var dur: float = CLASH_DUR[i]
+	var q := Epic.qte(get_parent(), "timing", "action_primary", "¡CHOQUE DE MANDÍBULAS! %d/%d" % [i + 1, CLASHES],
+		{"dur": dur, "win_from": 0.6, "win_to": 0.9, "col": ACCENT, "sub": "Golpea cuando el aro llegue al verde"})
+	_cinema.append(q)
+	Engine.time_scale = 0.5
+	var reach_t := dur * 0.75 * 0.5
+	body.pose = "whale_gulp_0"
+	_tw(self, "global_position", mid + Vector2(-150, 0), reach_t)
+	var dests: Array = []
+	for k in _actor_home.size():
+		dests.append(mid + Vector2(60.0 + k * 40.0, (_actor_home[k] as Vector2).y - front.y))
+	Epic.run_group(_actors, dests, (front.x - mid.x) / maxf(0.1, reach_t) * 1.05, true)
+	q.pressed.connect(func() -> void:
+		for a in _actors:
+			if is_instance_valid(a):
+				Epic.act(a, "attack", Vector2.LEFT))
+	var ok: bool = await q.done
+	Engine.time_scale = 1.0
+	if tok != _tok:
+		return false
+	if ok:
+		var jaws := Fx.Debris.new()
+		jaws.tex_name = "p_jaws"
+		jaws.size = 150.0 + 20.0 * i
+		jaws.gravity = 0.0
+		jaws.grow = 0.5
+		jaws.life = 0.45
+		get_parent().add_child(jaws)
+		jaws.global_position = contact
+		Epic.flash(get_parent(), Color.WHITE, 0.45, 0.25)
+		Epic.word(get_parent(), contact + Vector2(0, -90), "¡CHOQUE!", Color(0.8, 1.0, 1.0), 38 + i * 4)
+		Epic.speed_lines(get_parent(), 0.4, Color(1, 1, 1, 0.5))
+		GameFeel.hit_stop(get_tree(), 0.14)
+		_shake(8.0 + i * 2.0, 0.4)
+		body.hurt_wobble()
+	else:
+		Epic.word(get_parent(), contact + Vector2(80, -40), "¡AUCH!", Color(1, 0.45, 0.4), 34)
+		_final_hurt(2, _mouth())
+		_shake(6.0, 0.3)
+	_tw(self, "global_position", home, 0.35)
+	Epic.run_group(_actors, _actor_home, 1100.0, true)
+	await get_tree().create_timer(0.5).timeout
+	body.pose = ""
+	return tok == _tok
+
+
+## Llega SUDO (rayo verde), dice su línea y lanza el ASTRA (aliado y astros del final del leak).
+func _sudo_rescue(tok: int) -> void:
+	var base: Vector2 = _actor_home[0] if not _actor_home.is_empty() else arena_rect.get_center()
+	var spot := _clamp_arena(base + Vector2(110, 10))
+	var bolt := SudoFx.Bolt.new()
+	bolt.harmless = true
+	bolt.warn = 0.3
+	bolt.r = 46.0
+	get_parent().add_child(bolt)
+	bolt.global_position = spot
+	await get_tree().create_timer(0.32).timeout
+	if tok != _tok:
+		return
+	_ally = LeakFx.SudoAlly.new()
+	get_parent().add_child(_ally)
+	_ally.global_position = spot
+	_ally.set("pose", "arrive")
+	_cinema.append(_ally)
+	Epic.flash(get_parent(), Color(0.6, 1.0, 0.75), 0.35, 0.3)
+	_music("epic")
+	await get_tree().create_timer(0.5).timeout
+	if tok != _tok:
+		return
+	_ally.set("pose", "talk")
+	var d: Node = Dialogue.say(get_parent(), [["SUDO", SUDO_LINE, "serious"]])
+	await d.finished
+	if tok != _tok:
+		return
+	# ASTRA
+	_ally.set("pose", "charge")
+	var astros: Array = []
+	for k in ["terra", "luna", "sol"]:
+		var a := LeakFx.Astro.new()
+		a.kind = k
+		get_parent().add_child(a)
+		a.global_position = spot + Vector2(0, -40)
+		astros.append(a)
+		_cinema.append(a)
+	var offs := [Vector2(-70, -230), Vector2(0, -260), Vector2(70, -230)]
+	for i in 3:
+		create_tween().tween_property(astros[i], "global_position", spot + offs[i], 0.6).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	Final.title(self, "ASTRA", Color(0.8, 0.75, 1.0), "sudo: permiso concedido", 1.4)
+	await get_tree().create_timer(0.9).timeout
+	if tok != _tok:
+		return
+	_ally.set("pose", "invoke")
+	var ball := LeakFx.AstraOrb.new()
+	ball.r = 18.0
+	get_parent().add_child(ball)
+	ball.global_position = spot + Vector2(0, -250)
+	_cinema.append(ball)
+	for a in astros:
+		if is_instance_valid(a):
+			create_tween().tween_property(a, "global_position", ball.global_position, 0.4)
+	create_tween().tween_property(ball, "r", 64.0, 0.9)
+	await get_tree().create_timer(1.0).timeout
+	if tok != _tok:
+		return
+	for a in astros:
+		if is_instance_valid(a):
+			a.queue_free()
+	_ally.set("pose", "throw")
+	var hit := create_tween()
+	hit.tween_property(ball, "global_position", _core(), 0.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	await hit.finished
+	if tok != _tok:
+		return
+	final_victory = true
+	var a2 := _arena()
+	if a2:
+		a2.call("music_final", "win")
+	Epic.whiteout(get_parent(), Color.WHITE, 1.0, 0.2)
+	_shake(14.0, 0.9)
+	if is_instance_valid(ball):
+		ball.queue_free()
+	# remate: el pez se apaga en luz
+	body.pose = "dead_0"
+	body.scale_mult = 1.4
+	var fade := create_tween()
+	fade.tween_property(body, "modulate", Color(2.0, 2.2, 2.2, 1.0), 0.5)
+	fade.tween_property(body, "modulate", Color(1.6, 1.8, 2.0, 0.0), 1.2)
+	Final.title(self, "ENLACE BLOQUEADO", ACCENT, "proceso terminado por sudo", 2.0)
+	await get_tree().create_timer(2.0).timeout
+	if is_instance_valid(_ally):
+		_ally.set("pose", "thumb")
+	_cinema.erase(_ally)
+	_clear_cinema()
+	Epic.cam_reset(get_tree(), 0.5)
+	Epic.release(_actors)
+	hp = 0
+	hp_changed.emit(hp, MAX_HP)
+	_die()
+
+
 # --- Peceras: luz y encandilado ---------------------------------------------------------
 
 ## La sala se ilumina `t` s: los señuelos falsos se deshacen (también el que pisa un jugador, sin
@@ -1079,6 +1450,9 @@ func light_up(t: float) -> void:
 	Epic.flash(get_parent(), Color(0.7, 1.0, 1.0), 0.35, 0.4)
 	if state not in ["dead", "transition", "intro", "paused", "final"]:
 		_daze()
+	# final: el compañero de afuera golpeó una pecera y entra luz al estómago
+	if state == "final" and is_instance_valid(interior):
+		interior.outside_light()
 
 
 func _expose_lures() -> void:
@@ -1132,6 +1506,12 @@ func take_hit(amount: int, from: Vector2) -> void:
 	var dmg := int(ceil(amount * (2.0 if tank_open else 1.0) * (DAZE_MULT if dazed else 1.0)))
 	var toward := from - _core()
 	toward = Vector2.DOWN if toward.length() < 0.01 else toward.normalized()
+	# fase 3: el golpe que lo mataría lo deja en 1 y empieza el final (te traga)
+	if phase >= 3 and not final_victory and hp - dmg <= 0:
+		hp = 1
+		hp_changed.emit(hp, MAX_HP)
+		_start_final()
+		return
 	hp = maxi(0, hp - dmg)
 	body.hurt_wobble()
 	hp_changed.emit(hp, MAX_HP)
@@ -1350,6 +1730,7 @@ func begin_fight() -> void:
 func pause_ai() -> void:
 	_interrupt()
 	_release_hooks()
+	_clear_cinema()
 	if state != "dead":
 		state = "paused"
 

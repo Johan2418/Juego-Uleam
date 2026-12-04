@@ -99,6 +99,11 @@ func call_sudo(kind: String = "") -> void:
 	var b := _boss()
 	if b == null or busy:
 		return
+	# durante el final de un jefe (su propia secuencia con Sudo) no se puede llamar
+	if str(b.get("state")) == "final":
+		if _hud:
+			_hud.deny = 1.0
+		return
 	busy = true
 	charge = 0.0
 	uses += 1

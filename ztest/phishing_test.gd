@@ -221,6 +221,9 @@ func _coop_water() -> void:
 		dry = dry and is_equal_approx(float(p2.get("water_mult")), 1.0)
 	_check("reintento: sin agua y velocidad normal", dry and float(arena2.get("boss").get("water_level")) == 0.0)
 	await _coop_hooks(arena2)
+	await _coop_final(arena2)
+	await _finale()
+	await _esc_swallowed()
 	GameState.setup_coop(false)
 
 
@@ -468,3 +471,136 @@ func _phase3(arena: Node, boss: Node) -> void:
 	_check("fase 3: al apagarse la luz vuelve la oscuridad", float(dk.get("alpha")) > 0.5)
 	await _wait_state(boss, ["idle"], 5.0)
 	boss.set("_cd", 99.0)
+
+
+## Atajo: el jefe pasa a la fase 3 inflado (sin la animación ni la lluvia) y recibe un golpe mortal -> final.
+func _force_final(boss: Node) -> void:
+	boss.call("_interrupt")
+	boss.set("phase", 3)
+	boss.get("body").set("scale_mult", 2.0)
+	boss.set("emerged", true)
+	boss.set("state", "idle")
+	boss.set("hp", 5)
+	boss.call("take_hit", 20, (boss as Node2D).global_position)
+
+
+## Co-op: uno queda tragado y el otro afuera; su golpe a una pecera hace entrar luz (squeeze - 0.15).
+func _coop_final(arena: Node) -> void:
+	var boss: Node = arena.get("boss")
+	var ps: Array = arena.get("players")
+	_god(arena)
+	await _wait_state(boss, ["hidden", "idle"], 6.0)
+	_force_final(boss)
+	await _wait(2.5)
+	var wi: Node = boss.get("interior")
+	var sw: Node = boss.get("swallowed")
+	_check("co-op final: uno tragado, el otro afuera", wi != null and sw != null and ps.has(sw) and wi.get("rect").has_point((sw as Node2D).global_position)
+		and not wi.get("rect").has_point((ps[1 - ps.find(sw)] as Node2D).global_position))
+	if wi == null:
+		return
+	wi.set("squeeze", 0.5)
+	var aq: Node = (boss.get("aquariums") as Array)[0]
+	aq.set("charge", 1.0)
+	aq.call("take_hit", 1, (ps[1 - ps.find(sw)] as Node2D).global_position)
+	await _wait(0.1)
+	_check("co-op final: la pecera de afuera hace entrar luz (squeeze 0.5 -> 0.35)", absf(float(wi.get("squeeze")) - 0.35) < 0.02)
+
+
+## Final dentro de la ballena (1 jugador): golpe mortal en la fase 3 -> hp 1 y final; adentro el ácido nunca
+## mata; Sudo no se puede llamar; órgano roto + QTE ganados -> Sudo remata, defeated y final_victory.
+func _finale() -> void:
+	GameState.setup_coop(false)
+	ArenaScript.retry = true
+	get_tree().change_scene_to_file("res://scenes/combat/boss_test.tscn")
+	await _wait(0.5)
+	var arena := await _wait_scene("res://scenes/combat/boss_test.tscn", 10.0)
+	var boss: Node = arena.get("boss")
+	var pl: Node2D = arena.get("players")[0]
+	_god(arena)
+	await _wait_state(boss, ["hidden"], 6.0)
+	boss.set("_cd", 99.0)
+	boss.call("debug_next_phase")
+	await _wait_state(boss, ["idle", "attack"], 16.0)
+	boss.call("debug_next_phase")
+	await _wait_state(boss, ["idle", "attack"], 18.0)
+	boss.set("_cd", 99.0)
+	_check("final: fase 3 inflado", int(boss.get("phase")) == 3 and is_equal_approx(float(boss.get("body").get("scale_mult")), 2.0))
+	var won := [false]
+	boss.disconnect("defeated", Callable(arena, "_on_victory"))
+	boss.connect("defeated", func() -> void: won[0] = true)
+	await _wait_state(boss, ["idle"], 5.0)
+	boss.call("take_hit", int(boss.get("hp")) + 10, pl.global_position)
+	_check("final: golpe mortal en la fase 3 deja hp 1 y estado final", int(boss.get("hp")) == 1 and str(boss.get("state")) == "final")
+	await _wait(2.5)
+	var wi: Node = boss.get("interior")
+	_check("final: existe el interior de la ballena con el órgano", wi != null and wi.get("organ") != null)
+	_check("final: el jugador está adentro", wi != null and wi.get("rect").has_point(pl.global_position))
+	# el ácido de las paredes no mata
+	var min_hp := [99]
+	var poll := func() -> void: min_hp[0] = mini(min_hp[0], int(pl.get("hp")))
+	pl.set("invulnerable", false)
+	pl.set("hp", 2)
+	if wi:
+		wi.set("squeeze", 0.9)
+		pl.global_position = (wi.get("rect") as Rect2).position + Vector2(20, 20)
+	for i in 40:
+		await _wait(0.05)
+		poll.call()
+	_check("final: en el ácido la vida baja pero nunca de 1 (min %d)" % min_hp[0], min_hp[0] == 1)
+	# Sudo bloqueado durante el final
+	var help: Node = arena.get("_help")
+	if help == null:
+		help = SudoHelp.attach(arena)
+	help.set("charge", 1.0)
+	help.call("call_sudo", "terra")
+	_check("final: la ayuda de Sudo está bloqueada", not bool(help.get("busy")) and float(help.get("charge")) >= 1.0)
+	# romper el órgano y ganar los QTE
+	Epic.EpicAuto.v = 1
+	pl.global_position = (wi.get("rect") as Rect2).get_center() + Vector2(0, 60)
+	var organ: Node = wi.get("organ")
+	organ.call("take_hit", 15, pl.global_position)
+	_check("final: órgano agrietado bajo el 50 %", bool(organ.get("cracked")))
+	organ.call("take_hit", 20, pl.global_position)
+	var t := 0.0
+	while t < 40.0 and not won[0]:
+		await _wait(0.1)
+		poll.call()
+		t += 0.1
+	Epic.EpicAuto.v = 0
+	_check("final: Sudo lo remata -> defeated y final_victory", won[0] and bool(boss.get("final_victory")))
+	_check("final: el jugador nunca bajó de 1 de vida", min_hp[0] >= 1 and int(pl.get("hp")) >= 1)
+	_check("final: el jugador vuelve a la arena", ArenaScript.ARENA.has_point(pl.global_position))
+	_check("final: la línea de Sudo", str(boss.get("SUDO_LINE")) == "Regla número uno: no hagas clic en el enlace.")
+	_check("final: el tiempo vuelve a la normalidad", is_equal_approx(Engine.time_scale, 1.0))
+
+
+## Esc mientras está tragado: vuelve limpio y el siguiente intento empieza de cero (Review Focus 5).
+func _esc_swallowed() -> void:
+	ArenaScript.retry = true
+	get_tree().change_scene_to_file("res://scenes/combat/boss_test.tscn")
+	await _wait(0.5)
+	var arena := await _wait_scene("res://scenes/combat/boss_test.tscn", 10.0)
+	var boss: Node = arena.get("boss")
+	_god(arena)
+	await _wait_state(boss, ["hidden", "idle"], 6.0)
+	_force_final(boss)
+	await _wait(2.5)
+	_check("esc: tragado", boss.get("interior") != null and boss.get("swallowed") != null)
+	var ev := InputEventAction.new()
+	ev.action = "back"
+	ev.pressed = true
+	Input.parse_input_event(ev)
+	var hall := await _wait_scene(ArenaScript.CAMPUS_SCENE, 10.0)
+	_check("esc: vuelve al salón", hall != null)
+	await _wait(0.5)
+	ArenaScript.retry = true
+	get_tree().change_scene_to_file("res://scenes/combat/boss_test.tscn")
+	await _wait(0.5)
+	var arena2 := await _wait_scene("res://scenes/combat/boss_test.tscn", 10.0)
+	var boss2: Node = arena2.get("boss")
+	await _wait(1.0)
+	var pl2: Node2D = arena2.get("players")[0]
+	_check("esc: el siguiente intento empieza limpio",
+		boss2 != null and int(boss2.get("phase")) == 1 and boss2.get("interior") == null and not bool(boss2.get("dark"))
+		and ArenaScript.ARENA.has_point(pl2.global_position) and is_equal_approx(Engine.time_scale, 1.0)
+		and get_tree().get_nodes_in_group("phishing_lure").is_empty())

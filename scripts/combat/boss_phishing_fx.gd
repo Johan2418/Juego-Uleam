@@ -1258,3 +1258,210 @@ class Suction extends Node2D:
 			var p0 := mouth + Vector2.from_angle(a) * radius * (1.0 - k)
 			var p1 := mouth + Vector2.from_angle(a) * radius * maxf(0.0, 1.0 - k - 0.12)
 			draw_line(p0, p1, Color(0.75, 0.95, 1.0, 0.65 * k), 3.0)
+
+
+# ====================================================================================
+# FINAL: DENTRO DE LA BALLENA
+# ====================================================================================
+
+## Mini-arena dentro del pez (en el mundo, lejos de la sala: el tragado se mueve aquí y juega normal).
+## Las paredes del estómago se cierran en 40 s (squeeze 0 -> 1); los jugos del borde queman 1 (nunca
+## bajan de 1 PV). En el centro, el órgano de luz. outside_light(): el compañero de afuera golpea una pecera.
+class WhaleInterior extends Node2D:
+	const CLOSE_TIME := 40.0
+	const VIEW := Vector2(1440, 820)
+	var boss: Node2D
+	var rect: Rect2                ## piso jugable (global)
+	var squeeze := 0.0
+	var done := false
+	var organ: Organ
+	var t := 0.0
+	var _beam := 0.0
+	var _acid_cd := {}
+	var _data: Array = []          ## datos robados flotando: [pos, vel, tipo]
+	var _bg: Texture2D
+
+	func _ready() -> void:
+		z_index = -9
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_bg = load("res://assets/sprites/arenas/arena_phishing_whale.png")
+		rect = Rect2(global_position - Vector2(420, 220), Vector2(840, 440))
+		# paredes de afuera (el tragado no sale del estómago)
+		var walls := StaticBody2D.new()
+		walls.collision_layer = 1
+		walls.collision_mask = 0
+		for r in [Rect2(rect.position.x - 40, rect.position.y - 40, rect.size.x + 80, 40), Rect2(rect.position.x - 40, rect.end.y, rect.size.x + 80, 40),
+				Rect2(rect.position.x - 40, rect.position.y, 40, rect.size.y), Rect2(rect.end.x, rect.position.y, 40, rect.size.y)]:
+			var cs := CollisionShape2D.new()
+			var sh := RectangleShape2D.new()
+			sh.size = r.size
+			cs.shape = sh
+			cs.position = r.get_center() - global_position
+			walls.add_child(cs)
+		add_child(walls)
+		organ = Organ.new()
+		organ.boss = boss
+		add_child(organ)
+		organ.position = Vector2(0, -10)
+		for i in 9:
+			_data.append([Vector2(randf_range(-560, 560), randf_range(-300, 300)), Vector2(randf_range(-14, 14), randf_range(-8, 8)), i % 3])
+
+	## Lo que queda libre de jugos (se achica al cerrarse las paredes).
+	func inner() -> Rect2:
+		var sx := squeeze * rect.size.x * 0.33
+		var sy := squeeze * rect.size.y * 0.3
+		return rect.grow_individual(-sx, -sy, -sx, -sy)
+
+	func outside_light() -> void:
+		squeeze = maxf(0.0, squeeze - 0.15)
+		_beam = 1.0
+
+	func _process(delta: float) -> void:
+		t += delta
+		_beam = maxf(0.0, _beam - delta * 0.9)
+		if not done:
+			squeeze = minf(1.0, squeeze + delta / CLOSE_TIME)
+			var safe := inner()
+			for p in get_tree().get_nodes_in_group("player"):
+				if not is_instance_valid(p):
+					continue
+				var pos := (p as Node2D).global_position
+				if not rect.grow(40.0).has_point(pos) or safe.has_point(pos):
+					continue
+				# en los jugos: quema 1 cada 0.8 s (nunca baja de 1) y empuja hacia adentro
+				var id := p.get_instance_id()
+				_acid_cd[id] = float(_acid_cd.get(id, 0.0)) - delta
+				if float(_acid_cd[id]) <= 0.0:
+					_acid_cd[id] = 0.8
+					if int(p.get("hp")) > 1:
+						p.call("take_hit", 1, pos + Vector2(0, 10), true)
+				(p as Node2D).global_position += (safe.get_center() - pos).normalized() * 60.0 * delta
+		for d in _data:
+			d[0] += d[1] * delta
+		queue_redraw()
+
+	func _draw() -> void:
+		var tex: Texture2D = _bg
+		var view := Rect2(-VIEW * 0.5, VIEW)
+		if tex:
+			draw_texture_rect(tex, view, false)
+		else:
+			draw_rect(view, Color(0.25, 0.05, 0.12))
+		# datos robados flotando (contraseñas y tarjetas genéricas, sin marcas)
+		var f := ThemeDB.fallback_font
+		for d in _data:
+			var p: Vector2 = d[0]
+			var a := 0.35 + 0.2 * sin(t * 2.0 + p.x)
+			if int(d[2]) == 0:
+				draw_rect(Rect2(p, Vector2(70, 22)), Color(0.1, 0.15, 0.2, a))
+				draw_string(f, p + Vector2(6, 16), "******", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.7, 0.95, 1.0, a + 0.2))
+			elif int(d[2]) == 1:
+				draw_rect(Rect2(p, Vector2(56, 36)), Color(0.85, 0.8, 0.55, a))
+				draw_rect(Rect2(p + Vector2(0, 8), Vector2(56, 7)), Color(0.15, 0.15, 0.15, a))
+			else:
+				draw_string(f, p, "user@...", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.8, 1.0, 0.9, a + 0.15))
+		# paredes que se cierran y jugos en el borde
+		var lr := rect.position - global_position
+		var r := Rect2(lr, rect.size)
+		var ins := Rect2(inner().position - global_position, inner().size)
+		var flesh := Color(0.42, 0.08, 0.22, 0.62)
+		draw_rect(Rect2(r.position.x, r.position.y, ins.position.x - r.position.x, r.size.y), flesh)
+		draw_rect(Rect2(ins.end.x, r.position.y, r.end.x - ins.end.x, r.size.y), flesh)
+		draw_rect(Rect2(ins.position.x, r.position.y, ins.size.x, ins.position.y - r.position.y), flesh)
+		draw_rect(Rect2(ins.position.x, ins.end.y, ins.size.x, r.end.y - ins.end.y), flesh)
+		var acid := Spr.tex("boss_phishing_acid")
+		if acid:
+			var k := 0.9
+			var step := 64.0
+			var x := ins.position.x
+			while x <= ins.end.x:
+				for y in [ins.position.y, ins.end.y]:
+					draw_set_transform(Vector2(x, y + sin(t * 3.0 + x) * 2.0), 0.0, Vector2(k, k))
+					draw_texture(acid, -acid.get_size() * 0.5, Color(1, 1, 1, 0.9))
+				x += step
+			var y2 := ins.position.y
+			while y2 <= ins.end.y:
+				for x2 in [ins.position.x, ins.end.x]:
+					draw_set_transform(Vector2(x2 + sin(t * 3.0 + y2) * 2.0, y2), PI * 0.5, Vector2(k, k))
+					draw_texture(acid, -acid.get_size() * 0.5, Color(1, 1, 1, 0.9))
+				y2 += step
+			draw_set_transform(Vector2.ZERO)
+		draw_rect(ins.grow(6.0), Color(0.25, 0.02, 0.1, 0.7), false, 6.0)
+		draw_rect(ins, Color(0.6, 1.0, 0.4, 0.5), false, 2.0)
+		# luz que entra desde afuera (pecera del compañero)
+		if _beam > 0.0:
+			var top := Vector2(0, -VIEW.y * 0.5)
+			draw_colored_polygon(PackedVector2Array([top + Vector2(-60, 0), top + Vector2(60, 0), Vector2(160, 160), Vector2(-160, 160)]), Color(0.7, 1.0, 1.0, 0.35 * _beam))
+			draw_string_outline(f, Vector2(-120, -120), "¡ENTRA LUZ!", HORIZONTAL_ALIGNMENT_CENTER, 240, 22, 5, Color(0, 0, 0, 0.8 * _beam))
+			draw_string(f, Vector2(-120, -120), "¡ENTRA LUZ!", HORIZONTAL_ALIGNMENT_CENTER, 240, 22, Color(0.8, 1.0, 1.0, _beam))
+
+
+## Órgano de luz (el corazón del señuelo): 30 PV, se agrieta bajo el 50 %; al romperse el jefe escupe al jugador.
+class Organ extends Node2D:
+	const MAX_HP := 30
+	var boss: Node2D
+	var hp := MAX_HP
+	var cracked := false
+	var broken := false
+	var t := 0.0
+	var _flash := 0.0
+
+	func _ready() -> void:
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		var hurt := Area2D.new()
+		hurt.name = "Hurtbox"
+		hurt.collision_layer = 2
+		hurt.collision_mask = 0
+		hurt.monitoring = false
+		var cs := CollisionShape2D.new()
+		var sh := RectangleShape2D.new()
+		sh.size = Vector2(110, 120)
+		cs.shape = sh
+		cs.position = Vector2(0, -60)
+		hurt.add_child(cs)
+		add_child(hurt)
+		var body := StaticBody2D.new()
+		body.collision_layer = 1
+		body.collision_mask = 0
+		var bs := CollisionShape2D.new()
+		var br := RectangleShape2D.new()
+		br.size = Vector2(70, 20)
+		bs.shape = br
+		bs.position = Vector2(0, -10)
+		body.add_child(bs)
+		add_child(body)
+
+	func take_hit(amount: int, _from: Vector2) -> void:
+		if broken:
+			return
+		hp = maxi(0, hp - amount)
+		_flash = 1.0
+		cracked = hp <= MAX_HP / 2
+		GameFeel.hit_stop(get_tree(), 0.04)
+		if hp <= 0:
+			broken = true
+			if is_instance_valid(boss) and boss.has_method("_organ_broken"):
+				boss.call("_organ_broken")
+
+	func _process(delta: float) -> void:
+		t += delta
+		_flash = maxf(0.0, _flash - delta * 4.0)
+		queue_redraw()
+
+	func _draw() -> void:
+		if broken:
+			return
+		var pulse := 1.0 + 0.05 * sin(t * (6.0 if cracked else 3.0))
+		draw_circle(Vector2(0, -70), 80.0 * pulse, Color(LURE, 0.18))
+		var tex := Spr.tex("boss_phishing_organ_cracked" if cracked else "boss_phishing_organ")
+		if tex:
+			var k := 1.8 * pulse
+			draw_set_transform(Vector2(sin(t * 50.0) * 3.0 * _flash, 0), 0.0, Vector2(k, k))
+			draw_texture(tex, Vector2(-tex.get_width() * 0.5, -tex.get_height()), Color(1, 1, 1).lerp(Color(2, 2, 2), _flash))
+			draw_set_transform(Vector2.ZERO)
+		# vida del órgano
+		draw_rect(Rect2(-50, -160, 100, 8), Color(0, 0, 0, 0.75))
+		draw_rect(Rect2(-49, -159, 98.0 * hp / MAX_HP, 6), LURE)
+		var f := ThemeDB.fallback_font
+		draw_string_outline(f, Vector2(-80, -168), "ÓRGANO DE LUZ", HORIZONTAL_ALIGNMENT_CENTER, 160, 12, 4, Color(0, 0, 0, 0.85))
+		draw_string(f, Vector2(-80, -168), "ÓRGANO DE LUZ", HORIZONTAL_ALIGNMENT_CENTER, 160, 12, Color(0.85, 1.0, 1.0))
