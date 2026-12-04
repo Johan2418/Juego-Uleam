@@ -903,3 +903,147 @@ class HookLine extends Node2D:
 		draw_polyline(pts, Color(0.85, 0.95, 1.0, 0.95), 2.0)
 		draw_circle(a, 4.0, Color(LURE, 0.9))
 		draw_arc(a + Vector2(0, 6), 6.0, 0.0, PI, 8, Color(0.75, 0.8, 0.9), 2.0)
+
+
+# ====================================================================================
+# PECERAS (contramecánica, como los extintores del leak): golpéala cargada -> peces de luz
+# ====================================================================================
+
+class Aquarium extends Node2D:
+	const RELOAD := 12.0
+	const W := 120.0             ## ancho en pantalla (aquarium_on: 122x98)
+	var boss: Node2D
+	var charge := 1.0
+	var t := 0.0
+	var _hit_flash := 0.0
+
+	func _ready() -> void:
+		z_index = 1
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		# caja de golpe en la capa 2 (los golpes del jugador llaman a take_hit, como al jefe)
+		var hurt := Area2D.new()
+		hurt.name = "Hurtbox"
+		hurt.collision_layer = 2
+		hurt.collision_mask = 0
+		hurt.monitoring = false
+		var hs := CollisionShape2D.new()
+		var hr := RectangleShape2D.new()
+		hr.size = Vector2(W, 96)
+		hs.shape = hr
+		hs.position = Vector2(0, -48)
+		hurt.add_child(hs)
+		add_child(hurt)
+		GameFeel.add_shadow(self, Vector2(0, -1), Vector2(W * 0.5, 8))
+		var wall := StaticBody2D.new()
+		wall.collision_layer = 1
+		wall.collision_mask = 0
+		var cs := CollisionShape2D.new()
+		var sh := RectangleShape2D.new()
+		sh.size = Vector2(W - 10.0, 18)
+		cs.shape = sh
+		cs.position = Vector2(0, -8)
+		wall.add_child(cs)
+		add_child(wall)
+
+	func ready_now() -> bool:
+		return charge >= 1.0
+
+	func take_hit(_amount: int, _from: Vector2) -> void:
+		_hit_flash = 1.0
+		if not ready_now() or not is_instance_valid(boss) or not boss.has_method("light_up"):
+			return
+		charge = 0.0
+		var sw := FishSwarm.new()
+		get_parent().add_child(sw)
+		sw.global_position = global_position + Vector2(0, -60)
+		GameFeel.dust(get_parent(), global_position, 6, Vector2.ZERO, 5.0, Vector2(40, 6))
+		boss.call("light_up", 4.0)
+
+	func _process(delta: float) -> void:
+		t += delta
+		charge = minf(1.0, charge + delta / RELOAD)
+		_hit_flash = maxf(0.0, _hit_flash - delta * 4.0)
+		queue_redraw()
+
+	func _draw() -> void:
+		var ok := ready_now()
+		var tex := Spr.tex("boss_phishing_aquarium_on" if ok else "boss_phishing_aquarium_off")
+		if tex:
+			var k := W / tex.get_width()
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2(k, k))
+			draw_texture(tex, Vector2(-tex.get_width() * 0.5, -tex.get_height()))
+			draw_set_transform(Vector2.ZERO)
+		else:
+			draw_rect(Rect2(-W * 0.5, -96, W, 96), Color(0.2, 0.6, 0.8) if ok else Color(0.15, 0.25, 0.35))
+		if ok:
+			# brillo de los peces de luz
+			draw_rect(Rect2(-W * 0.5 + 8, -86, W - 16, 44), Color(LURE, 0.12 + 0.08 * sin(t * 4.0)))
+		if _hit_flash > 0.0:
+			draw_rect(Rect2(-W * 0.5, -98, W, 98), Color(1, 1, 1, 0.5 * _hit_flash))
+		# indicador de carga
+		draw_rect(Rect2(-36, 6, 72, 6), Color(0, 0, 0, 0.7))
+		draw_rect(Rect2(-35, 7, 70 * charge, 4), LURE if ok else Color(0.3, 0.55, 0.65))
+		if ok:
+			var f := ThemeDB.fallback_font
+			var y := -112.0 + sin(t * 5.0) * 3.0
+			var col := Color(LURE, 0.6 + 0.4 * sin(t * 6.0))
+			draw_string_outline(f, Vector2(-60, y), "¡GOLPÉAME!", HORIZONTAL_ALIGNMENT_CENTER, 120, 11, 4, Color(0, 0, 0, 0.85))
+			draw_string(f, Vector2(-60, y), "¡GOLPÉAME!", HORIZONTAL_ALIGNMENT_CENTER, 120, 11, col)
+
+
+## Cardumen de peces de luz que sale de la pecera y se reparte por la sala.
+class FishSwarm extends Node2D:
+	var t := 0.0
+	var life := 2.2
+	var _fish: Array = []        ## [pos, vel, rot, size]
+
+	func _ready() -> void:
+		z_index = 9
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		for i in 12:
+			var a := randf() * TAU
+			var v := Vector2.from_angle(a) * randf_range(160.0, 420.0) * Vector2(1.0, 0.6)
+			_fish.append([Vector2.ZERO, v, randf_range(-0.4, 0.4), randf_range(48.0, 80.0)])
+
+	func _process(delta: float) -> void:
+		t += delta
+		for f in _fish:
+			f[0] += f[1] * delta
+			f[1] *= 1.0 - delta * 0.9
+			f[0].y += sin(t * 4.0 + f[3]) * 0.6
+		if t > life:
+			queue_free()
+			return
+		queue_redraw()
+
+	func _draw() -> void:
+		var tex := Spr.tex("boss_phishing_fishswarm")
+		var a := clampf(1.0 - (t - life * 0.6) / (life * 0.4), 0.0, 1.0)
+		for f in _fish:
+			var p: Vector2 = f[0]
+			draw_circle(p, f[3] * 0.45, Color(LURE, 0.14 * a))
+			if tex:
+				var k: float = f[3] / tex.get_width()
+				draw_set_transform(p, f[2], Vector2(k * (-1.0 if f[1].x < 0.0 else 1.0), k))
+				draw_texture(tex, -tex.get_size() * 0.5, Color(0.8, 1.0, 1.0, a))
+				draw_set_transform(Vector2.ZERO)
+
+
+## Luz de las peceras: la sala se aclara (suma de cian) mientras dura.
+class RoomLight extends Node2D:
+	var arena: Rect2
+	var level := 0.0             ## 0..1
+
+	func _ready() -> void:
+		z_index = 40
+		var m := CanvasItemMaterial.new()
+		m.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+		material = m
+
+	func _process(_delta: float) -> void:
+		queue_redraw()
+
+	func _draw() -> void:
+		if level <= 0.01:
+			return
+		draw_rect(arena.grow(200.0), Color(0.06, 0.16, 0.18, 0.8 * level))

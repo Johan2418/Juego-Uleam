@@ -1018,7 +1018,7 @@ class Leak extends Base:
 
 
 # --- Historia 2 · PHISHING: el pez abisal del lab de biología marina -----------------------
-## Por ahora solo el tema (color y nombres de fase); el panel de peceras y agua (_mech) llega con las peceras.
+## Panel: fase actual, carga de las 2 peceras y nivel del agua.
 class Phishing extends Base:
 	func _theme() -> void:
 		title = "PHISHING"
@@ -1037,3 +1037,46 @@ class Phishing extends Base:
 			phase_names = []
 			for i in 3:
 				phase_names.append(str(boss.call("phase_title", i)))
+
+	func _header_extra(r: Rect2) -> void:
+		if not alive():
+			return
+		if str(boss.get("state")) == "dazed":
+			var on := fmod(t, 0.4) < 0.25
+			K.text(self, Vector2(r.end.x - 210, r.position.y + 15), "¡ENCANDILADO! x1.5", 12, Color(1, 1, 0.6) if on else Color.WHITE)
+
+	func _mech(r: Rect2) -> void:
+		if not alive():
+			return
+		var x := r.position.x + 6.0
+		var light := Color("4fe3f0")
+		# fase
+		var box := Rect2(x, r.position.y + 3, 170, r.size.y - 6)
+		draw_rect(box, Color(0.04, 0.12, 0.17))
+		draw_rect(box, light, false, 1.5)
+		K.text(self, box.position + Vector2(0, 19), "FASE %d · %s" % [phase, str(boss.call("phase_title", phase - 1))], 11, Color.WHITE, Color(0, 0, 0, 0.6), HORIZONTAL_ALIGNMENT_CENTER, box.size.x)
+		# peceras
+		var aq_x := box.end.x + 14.0
+		K.text(self, Vector2(aq_x, r.position.y + 13), "PECERAS", 10, Color(0.7, 0.95, 1.0), Color(0, 0, 0, 0))
+		var aqs: Array = boss.get("aquariums")
+		for i in aqs.size():
+			var a: Node = aqs[i]
+			if not is_instance_valid(a):
+				continue
+			var k2 := float(a.get("charge"))
+			var bx := Rect2(aq_x + 58 + i * 26, r.position.y + 4, 20, r.size.y - 8)
+			draw_rect(bx, Color(0.05, 0.1, 0.12))
+			draw_rect(Rect2(bx.position.x, bx.end.y - bx.size.y * k2, bx.size.x, bx.size.y * k2), light if k2 >= 1.0 else Color(0.25, 0.5, 0.6))
+			draw_rect(bx, Color(0.75, 0.9, 0.95), false, 1.0)
+		if bool(boss.get("lit")):
+			K.text(self, Vector2(aq_x, r.position.y + 29), "¡LUZ!", 11, Color(1, 1, 0.7) if fmod(t, 0.3) < 0.18 else light, Color(0, 0, 0, 0))
+		# agua
+		var wx := aq_x + 120.0
+		var wl := clampf(float(boss.get("water_level")), 0.0, 1.0)
+		K.text(self, Vector2(wx, r.position.y + 13), "AGUA", 10, Color(0.7, 0.9, 1.0), Color(0, 0, 0, 0))
+		var wb := Rect2(wx + 40, r.position.y + 6, r.end.x - wx - 50, 10)
+		draw_rect(wb, Color(0.03, 0.07, 0.1))
+		draw_rect(Rect2(wb.position, Vector2(wb.size.x * wl, wb.size.y)), Color(0.2, 0.55, 0.85))
+		draw_rect(Rect2(wb.position.x + wb.size.x * 0.3 - 1, wb.position.y - 2, 2, wb.size.y + 4), Color(1, 0.8, 0.4))
+		draw_rect(wb, Color(0.7, 0.85, 0.95), false, 1.0)
+		K.text(self, Vector2(wx + 40, r.position.y + 29), ("-15 %% velocidad" if wl > 0.3 else "%d %%" % int(wl * 100.0)), 10, Color(1, 0.8, 0.5) if wl > 0.3 else Color(0.8, 0.9, 1.0), Color(0, 0, 0, 0))

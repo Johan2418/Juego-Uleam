@@ -73,6 +73,10 @@ const WATER_SLOW_AT := 0.3
 const HOOK_PULL := 140.0
 const HOOK_DMG := 3
 const HOOK_LIMIT := 2.2
+## Peceras: la luz dura LIGHT_TIME s y encandila al jefe DAZE_TIME s (recibe x DAZE_MULT).
+const LIGHT_TIME := 4.0
+const DAZE_TIME := 3.0
+const DAZE_MULT := 1.5
 const HINT := "Ojo: si titila raro o tiene la sombra de un anzuelo debajo, es una trampa."
 
 var hp: int = MAX_HP
@@ -97,6 +101,10 @@ var enraged: bool = false     ## (el HUD común lo lee; este jefe no tiene furia
 var hooked: Dictionary = {}
 var _hook_q := {}             ## jugador -> QTE de cortar el hilo
 var _hinted := false          ## Sudo ya dio la pista del primer señuelo
+## Sala iluminada por una pecera (los falsos se deshacen).
+var lit: bool = false
+var _lit_left := 0.0
+var _light: Fx.RoomLight
 
 var _tok := 0
 var _cd := 1.0
@@ -192,6 +200,7 @@ func _physics_process(delta: float) -> void:
 		_water.level = water_level
 	_apply_water()
 	_pull_hooked(delta)
+	_update_light(delta)
 	match state:
 		"hidden":
 			velocity = Vector2.ZERO
@@ -415,6 +424,18 @@ func _spawn_props() -> void:
 		_water = Fx.Water.new()
 		_water.arena = arena_rect
 		get_parent().add_child(_water)
+	if aquariums.is_empty():
+		# las 2 peceras grandes, en las esquinas del fondo del piso
+		for x in [arena_rect.position.x + 110.0, arena_rect.end.x - 110.0]:
+			var aq := Fx.Aquarium.new()
+			aq.boss = self
+			get_parent().add_child(aq)
+			aq.global_position = Vector2(x, arena_rect.position.y + 190.0)
+			aquariums.append(aq)
+	if not is_instance_valid(_light):
+		_light = Fx.RoomLight.new()
+		_light.arena = arena_rect
+		get_parent().add_child(_light)
 
 
 ## Aspecto escondido / asomando / fuera, con transición suave.
@@ -707,12 +728,13 @@ func spawn_lures(n_fake: int, n_real: int) -> void:
 		_sudo_hint()
 
 
-func _make_lure(kind: String, fake: bool, at: Vector2) -> Node:
+func _make_lure(kind: String, fake: bool, at: Vector2, fly := true) -> Node:
 	var l := Fx.Lure.new()
 	l.kind = kind
 	l.fake = fake
 	l.boss = self
-	l.from = _mouth()
+	if fly:
+		l.from = _mouth()
 	l.position = at
 	get_parent().add_child(l)
 	return l
@@ -832,6 +854,61 @@ func _pull_hooked(delta: float) -> void:
 			pn.global_position += d.normalized() * minf(HOOK_PULL * delta, d.length() - 70.0)
 
 
+# --- Peceras: luz y encandilado ---------------------------------------------------------
+
+## La sala se ilumina `t` s: los señuelos falsos se deshacen (también el que pisa un jugador, sin
+## engancharlo) y el jefe queda ENCANDILADO; si estaba escondido en el tanque, sale encandilado.
+func light_up(t: float) -> void:
+	lit = true
+	_lit_left = maxf(_lit_left, t)
+	_expose_lures()
+	if is_instance_valid(_light):
+		var tw := _light.create_tween()
+		tw.tween_property(_light, "level", 1.0, 0.15)
+	Epic.flash(get_parent(), Color(0.7, 1.0, 1.0), 0.35, 0.4)
+	if state not in ["dead", "transition", "intro", "paused", "final"]:
+		_daze()
+
+
+func _expose_lures() -> void:
+	if not is_inside_tree():
+		return
+	for l in get_tree().get_nodes_in_group("phishing_lure"):
+		if bool(l.get("fake")):
+			l.call("expose")
+
+
+func _update_light(delta: float) -> void:
+	if not lit:
+		return
+	_expose_lures()   # los que caigan mientras dura la luz también se deshacen
+	_lit_left -= delta
+	if _lit_left <= 0.0:
+		lit = false
+		if is_instance_valid(_light):
+			var tw := _light.create_tween()
+			tw.tween_property(_light, "level", 0.0, 0.5)
+
+
+## ENCANDILADO: dazed_0 durante DAZE_TIME s, recibe x DAZE_MULT.
+func _daze() -> void:
+	_interrupt()
+	var tok := _tok
+	if phase == 1 and not emerged:
+		_look("out", 0.2)
+		emerged = true
+	state = "dazed"
+	body.mood = 0
+	body.pose = "dazed_0"
+	_say("¡ENCANDILADO!", Color(1, 1, 0.7), 1.2)
+	Epic.word(get_parent(), lock_point() + Vector2(0, -80), "¡ENCANDILADO! x1.5", Color(1, 1, 0.6), 26, 0.9)
+	if not await _wait(DAZE_TIME, tok):
+		return
+	body.pose = ""
+	state = "idle"
+	_cd = EMERGED_TIME if phase == 1 else 0.6
+
+
 # --- Daño y fases -------------------------------------------------------------------
 
 func take_hit(amount: int, from: Vector2) -> void:
@@ -840,7 +917,8 @@ func take_hit(amount: int, from: Vector2) -> void:
 		if state == "hidden" and is_instance_valid(tank):
 			Epic.word(get_parent(), lock_point() + Vector2(0, -40), "ESCONDIDO", Color(0.7, 0.9, 1.0), 16, 0.5)
 		return
-	var dmg := amount * (2 if tank_open else 1)
+	var dazed := state == "dazed"
+	var dmg := int(ceil(amount * (2.0 if tank_open else 1.0) * (DAZE_MULT if dazed else 1.0)))
 	var toward := from - _core()
 	toward = Vector2.DOWN if toward.length() < 0.01 else toward.normalized()
 	hp = maxi(0, hp - dmg)
@@ -849,9 +927,9 @@ func take_hit(amount: int, from: Vector2) -> void:
 	GameFeel.flash(body, 0.1 + 0.02 * dmg, Color(1.0, 1.0, 1.0))
 	GameFeel.hit_stop(get_tree(), 0.03 + 0.02 * mini(dmg, 3))
 	var num := BossFx.DmgNumber.new()
-	num.text = str(dmg) + ("!" if tank_open else "")
-	num.big = tank_open
-	num.color = ACCENT.lightened(0.4) if tank_open else Color(1, 1, 1)
+	num.text = str(dmg) + ("!" if tank_open or dazed else "")
+	num.big = tank_open or dazed
+	num.color = ACCENT.lightened(0.4) if tank_open or dazed else Color(1, 1, 1)
 	get_parent().add_child(num)
 	num.global_position = _core() + toward * 50.0 + Vector2(0, -40)
 	if hp <= 0:

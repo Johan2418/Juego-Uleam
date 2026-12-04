@@ -121,6 +121,7 @@ func _run() -> void:
 	for a in pool[1]:
 		await _run_attack(boss, str(a))
 	await _lures(arena, boss)
+	await _aquariums(arena, boss)
 	# --- cambio de fase
 	var phases: Array = []
 	boss.connect("phase_changed", func(p: int, title: String) -> void: phases.append([p, title]))
@@ -349,3 +350,52 @@ func _coop_hooks(arena: Node) -> void:
 		tc += 0.05
 	_check("co-op: el otro se resuelve solo (QTE perdido) y nadie queda enganchado", hooked.is_empty())
 	Epic.EpicAuto.v = 0
+
+
+## Peceras (Task 5): golpear una cargada ilumina la sala y encandila al jefe (x1.5); recarga de 12 s;
+## la luz deshace los señuelos falsos, también el que pisa un jugador (y no lo engancha).
+func _aquariums(arena: Node, boss: Node) -> void:
+	var pl: Node2D = arena.get("players")[0]
+	var aqs: Array = boss.get("aquariums")
+	_check("2 peceras con caja de golpe (capa 2)", aqs.size() == 2 and aqs.all(func(a: Node) -> bool:
+		var h := a.get_node_or_null("Hurtbox") as Area2D
+		return h != null and h.collision_layer == 2))
+	if aqs.size() < 2:
+		return
+	boss.set("_cd", 99.0)
+	await _wait_state(boss, ["idle", "hidden"], 4.0)
+	boss.call("_go_hide")
+	boss.set("_cd", 99.0)
+	# (para las capturas) señuelos falsos por la sala antes de la luz
+	boss.call("spawn_lures", 3, 0)
+	await _wait(0.9)
+	var fakes := get_tree().get_nodes_in_group("phishing_lure").filter(func(l: Node) -> bool: return bool(l.get("fake")))
+	var aq: Node = aqs[0]
+	_check("pecera cargada al empezar", float(aq.get("charge")) >= 1.0)
+	var t_hit := Time.get_ticks_msec()
+	aq.call("take_hit", 1, pl.global_position)
+	await _wait(0.1)
+	_check("pecera cargada golpeada -> sala iluminada (lit)", bool(boss.get("lit")))
+	_check("escondido + luz -> sale ENCANDILADO (dazed)", str(boss.get("state")) == "dazed" and bool(boss.get("emerged")))
+	var h0 := int(boss.get("hp"))
+	boss.call("take_hit", 10, (boss as Node2D).global_position + Vector2(80, 0))
+	_check("encandilado recibe x1.5 (10 -> 15)", h0 - int(boss.get("hp")) == 15)
+	await _wait(1.0)
+	_check("la luz deshace los señuelos falsos", fakes.size() == 3 and fakes.filter(func(l: Variant) -> bool: return is_instance_valid(l)).is_empty())
+	await _wait(3.5)
+	_check("a los 4 s la luz se apaga y el aturdimiento terminó", not bool(boss.get("lit")) and str(boss.get("state")) != "dazed")
+	aq.call("take_hit", 1, pl.global_position)
+	await _wait(0.1)
+	_check("segundo golpe antes de 12 s: no hace nada", not bool(boss.get("lit")) and float(aq.get("charge")) < 1.0)
+	# señuelo falso justo debajo del jugador cuando llega la luz (Review Focus 3)
+	boss.set("_cd", 99.0)
+	var under: Node = boss.call("_make_lure", "heart", true, pl.global_position, false)
+	boss.call("light_up", 4.0)
+	await _wait(1.0)
+	_check("falso bajo el jugador: la luz lo deshace y no lo engancha", not is_instance_valid(under) and not (boss.get("hooked") as Dictionary).has(pl))
+	var left := 12.3 - (Time.get_ticks_msec() - t_hit) / 1000.0
+	if left > 0.0:
+		await _wait(left)
+	_check("a los 12 s la pecera vuelve a estar cargada", float(aq.get("charge")) >= 1.0)
+	await _wait_state(boss, ["idle", "hidden"], 6.0)
+	boss.set("_cd", 99.0)
