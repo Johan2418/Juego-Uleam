@@ -8,6 +8,8 @@ signal hp_changed(hp: int, max_hp: int)
 const SPEED := 150.0
 const ROLL_SPEED := 330.0
 var speed_mult := 1.0
+## Agua del jefe PHISHING (fase 2+): frena aparte de speed_mult (los dos se multiplican).
+var water_mult := 1.0
 const ROLL_TIME := 0.36
 const ROLL_COOLDOWN := 0.25
 ## Posición de los pies respecto al origen del nodo (coincide con la colisión del cuerpo).
@@ -222,7 +224,7 @@ func _physics_process(delta: float) -> void:
 	var input_vec := move_vec()
 	if class_controller.busy and class_controller.mobile_speed > 0.0:
 		# acción que permite caminar (torbellino de cables de chain)
-		velocity = input_vec * SPEED * class_controller.mobile_speed * speed_mult
+		velocity = input_vec * SPEED * class_controller.mobile_speed * speed_mult * water_mult
 		if input_vec.length() > 0.1:
 			_update_facing(input_vec)
 			_walk_dir = CharacterSprites.walk_dir_for(input_vec, facing_name)
@@ -236,7 +238,7 @@ func _physics_process(delta: float) -> void:
 			running = false
 			anim.speed_scale = 1.0
 			anim.rotation = 0.0
-		velocity = input_vec * SPEED * speed_mult * (RUN_MULT if running else 1.0)
+		velocity = input_vec * SPEED * speed_mult * water_mult * (RUN_MULT if running else 1.0)
 		_idle_time = 0.0 if (input_vec.length() > 0.1 or _lock_anim) else _idle_time + delta
 		# fijado: mira siempre al objetivo (salvo corriendo, que mira hacia donde corre)
 		var locked := locked_on() and not running

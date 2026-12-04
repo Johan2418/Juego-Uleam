@@ -30,6 +30,8 @@ class Body extends Node2D:
 	var squeeze := 1.0       ## escala extra (escondido en el tanque: más chico para que quepa)
 	var reach := Vector2.ZERO  ## estirón del cuerpo hacia el jugador (mordida desde el tanque)
 	var lure_glow := 0.0     ## escondido: solo se ve la luz del señuelo (0..1)
+	var lure_pos := Vector2.ZERO
+	var _glow: LureGlow
 	var t := 0.0
 	var _cur := ""
 	var _old_tex: Texture2D
@@ -46,6 +48,10 @@ class Body extends Node2D:
 
 	func _ready() -> void:
 		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_glow = LureGlow.new()
+		_glow.body = self
+		_glow.z_index = 3        ## por encima del frente del tanque (agua, paredes)
+		add_child(_glow)
 
 	## Suelta el golpe durante `d` s (pose de ataque, sin fundido).
 	func act(d := 0.3) -> void:
@@ -161,13 +167,10 @@ class Body extends Node2D:
 		_tex_feet(tex, off, sc, col)
 		if _old_tex and _blend < 1.0:
 			_tex_feet(_old_tex, off, sc, Color(col, col.a * (1.0 - _blend)))
-		if lure_glow > 0.0:
-			# luz del señuelo (delante de la cara, arriba): lo único que se ve bien dentro del tanque
-			var lp := off + Vector2(face * 62.0, -tex.get_height() * 0.72) * sc
-			var pulse := 0.75 + 0.25 * sin(t * 5.0)
-			draw_circle(lp, 26.0 * lure_glow, Color(LURE, 0.18 * lure_glow * pulse))
-			draw_circle(lp, 13.0 * lure_glow, Color(LURE, 0.45 * lure_glow * pulse))
-			draw_circle(lp, 5.0 * lure_glow, Color(1, 1, 1, 0.9 * lure_glow))
+		# luz del señuelo (delante de la cara, arriba): la dibuja _glow por encima del agua del tanque
+		lure_pos = off + Vector2(face * 62.0, -tex.get_height() * 0.72) * sc + Vector2(sin(t * 1.7) * 6.0, sin(t * 2.3) * 4.0)
+		if is_instance_valid(_glow):
+			_glow.queue_redraw()
 
 	## Escondido el pez se ve oscuro (detrás del vidrio); el señuelo brilla aparte.
 	func modulate_body() -> Color:
@@ -188,6 +191,23 @@ class Body extends Node2D:
 		draw_circle(c + Vector2(0, r * 0.35), r * 0.6, BELLY)
 		draw_circle(c + Vector2(face * r * 1.25, -r * 0.6), 9.0 * scale_mult, LURE)
 		draw_circle(c + Vector2(face * r * 0.35, -r * 0.25), 8.0 * scale_mult, Color.WHITE)
+
+
+## Luz del señuelo del pez escondido (sobre el agua del tanque, así se ve clara y moviéndose).
+class LureGlow extends Node2D:
+	var body: Node2D
+
+	func _draw() -> void:
+		var g: float = body.get("lure_glow")
+		if g <= 0.0:
+			return
+		var lp: Vector2 = body.get("lure_pos")
+		var t: float = body.get("t")
+		var pulse := 0.7 + 0.3 * sin(t * 5.0)
+		draw_circle(lp, 46.0 * g, Color(LURE, 0.18 * g * pulse))
+		draw_circle(lp, 28.0 * g, Color(LURE, 0.35 * g * pulse))
+		draw_circle(lp, 15.0 * g, Color(LURE, 0.75 * g * pulse))
+		draw_circle(lp, 7.0 * g, Color(1, 1, 1, g))
 
 
 ## Texto sobre la cabeza (nombre del ataque, frases).
@@ -227,13 +247,18 @@ class Bubble extends Node2D:
 # ====================================================================================
 
 class Tank extends Node2D:
-	const K := 2.0               ## escala del sprite (tank: 65x112 -> 130x224)
+	## Escala del sprite (tank: 65x112 -> ~188x325). El vidrio (filas 24-80 del sprite, ~162 px) mide
+	## ~1.3 veces el pez tal como se dibuja en la fase 1 (IN_SCALE de boss_phishing.gd: 0.7 x 178 = 125).
+	const K := 2.9
+	## Interior del vidrio en px del sprite (x0, y0, x1, y1).
+	const GLASS := Rect2(9, 24, 47, 56)
 	var broken := false
 	var boss: Node2D
 	var t := 0.0
 	var crack := 0.0             ## 0..1 grietas antes de romperse (golpes del pez)
 	var _shake := 0.0
 	var _wall: StaticBody2D
+	var _front: TankFront
 
 	func _ready() -> void:
 		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -242,17 +267,26 @@ class Tank extends Node2D:
 		_wall.collision_mask = 0
 		var cs := CollisionShape2D.new()
 		var sh := RectangleShape2D.new()
-		sh.size = Vector2(120, 26)
+		sh.size = Vector2(170, 30)
 		cs.shape = sh
-		cs.position = Vector2(0, -10)
+		cs.position = Vector2(0, -12)
 		_wall.add_child(cs)
 		add_child(_wall)
 		if is_instance_valid(boss) and boss is PhysicsBody2D:
 			(boss as PhysicsBody2D).add_collision_exception_with(_wall)
+		# capa de adelante: agua del tanque, paredes y base (el pez queda dentro del vidrio)
+		_front = TankFront.new()
+		_front.tank = self
+		_front.z_index = 2
+		add_child(_front)
 
-	## Alto del borde de arriba (desde la base).
+	## Alto del borde de arriba del vidrio (desde la base).
 	func rim() -> float:
-		return 112.0 * K * 0.86
+		return (112.0 - GLASS.position.y) * K
+
+	## Alto del fondo del vidrio (desde la base).
+	func floor_h() -> float:
+		return (112.0 - GLASS.end.y) * K
 
 	func bump(strength: float = 1.0) -> void:
 		_shake = 1.0 * strength
@@ -265,6 +299,11 @@ class Tank extends Node2D:
 		crack = 1.0
 		if is_instance_valid(_wall):
 			_wall.queue_free()
+		if is_instance_valid(_front):
+			_front.queue_free()
+
+	func offset() -> Vector2:
+		return Vector2(sin(t * 60.0) * 4.0 * _shake, 0)
 
 	func _process(delta: float) -> void:
 		t += delta
@@ -273,21 +312,62 @@ class Tank extends Node2D:
 
 	func _draw() -> void:
 		var tex := Spr.tex("boss_phishing_tank_broken" if broken else "boss_phishing_tank")
-		var off := Vector2(sin(t * 60.0) * 4.0 * _shake, 0)
+		var off := offset()
 		if tex == null:
-			draw_rect(Rect2(off + Vector2(-70, -rim()), Vector2(140, rim())), Color(0.3, 0.7, 0.85, 0.4))
+			draw_rect(Rect2(off + Vector2(-90, -rim()), Vector2(180, rim())), Color(0.3, 0.7, 0.85, 0.4))
 			return
 		draw_set_transform(off, 0.0, Vector2(K, K))
-		draw_texture(tex, Vector2(-tex.get_width() * 0.5, -tex.get_height()), Color(1, 1, 1, 0.92))
+		draw_texture(tex, Vector2(-tex.get_width() * 0.5, -tex.get_height()))
 		draw_set_transform(Vector2.ZERO)
-		if not broken and crack > 0.0:
-			# grietas blancas en el vidrio
-			var c := Color(1, 1, 1, 0.75)
-			var o := off + Vector2(0, -rim() * 0.55)
-			for i in int(3 + crack * 5):
+
+
+## Frente del tanque (sobre el pez): agua azul translúcida en el vidrio, reflejos, paredes, base y grietas.
+class TankFront extends Node2D:
+	var tank: Tank
+
+	func _ready() -> void:
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+
+	func _process(_delta: float) -> void:
+		queue_redraw()
+
+	func _draw() -> void:
+		var tex := Spr.tex("boss_phishing_tank")
+		if tex == null or not is_instance_valid(tank):
+			return
+		var k := Tank.K
+		var off := tank.offset()
+		var w := tex.get_width()
+		var h := tex.get_height()
+		var o := off + Vector2(-w * 0.5 * k, -h * k)
+		var g := Tank.GLASS
+		var glass := Rect2(o + g.position * k, g.size * k)
+		# agua: un poco por debajo del borde, con la superficie que ondula
+		var surf := glass.position.y + 10.0 + sin(tank.t * 2.0) * 2.0
+		draw_rect(Rect2(glass.position.x, surf, glass.size.x, glass.end.y - surf), Color(0.12, 0.5, 0.78, 0.36))
+		draw_line(Vector2(glass.position.x, surf), Vector2(glass.end.x, surf), Color(0.7, 0.95, 1.0, 0.6), 2.0)
+		# reflejos verticales del vidrio
+		for i in 2:
+			var x := glass.position.x + glass.size.x * (0.18 + 0.1 * i)
+			draw_rect(Rect2(x, glass.position.y + 6, 4.0 - i * 2.0, glass.size.y - 12), Color(1, 1, 1, 0.22))
+		# burbujas que suben
+		for i in 5:
+			var by := glass.end.y - fposmod(tank.t * (30.0 + i * 7.0) + i * 41.0, glass.end.y - surf)
+			var bx := glass.position.x + glass.size.x * (0.2 + 0.15 * i) + sin(tank.t * 3.0 + i) * 4.0
+			draw_circle(Vector2(bx, by), 2.5, Color(0.85, 0.97, 1.0, 0.55))
+		# paredes laterales y base del sprite, delante del pez (así queda DENTRO del vidrio)
+		# (también el aro de adelante de la tapa, filas 12-24: el pez sale por la boca del tanque)
+		var parts := [Rect2(0, 12, w, g.position.y - 12), Rect2(0, g.position.y, g.position.x, g.size.y),
+			Rect2(g.end.x, g.position.y, w - g.end.x, g.size.y), Rect2(0, g.end.y, w, h - g.end.y)]
+		for r in parts:
+			draw_texture_rect_region(tex, Rect2(o + r.position * k, r.size * k), r)
+		if tank.crack > 0.0:
+			var c := Color(1, 1, 1, 0.8)
+			var cp := glass.get_center() + Vector2(0, -10)
+			for i in int(3 + tank.crack * 6):
 				var a := -PI * 0.5 + (i - 3) * 0.55 + sin(i * 7.3) * 0.2
-				var len := (18.0 + 30.0 * crack) * (0.6 + 0.4 * absf(sin(i * 3.1)))
-				draw_line(o, o + Vector2(cos(a), sin(a)) * len, c, 1.5)
+				var len := (26.0 + 46.0 * tank.crack) * (0.6 + 0.4 * absf(sin(i * 3.1)))
+				draw_line(cp, cp + Vector2(cos(a), sin(a)) * len, c, 2.0)
 
 
 # ====================================================================================

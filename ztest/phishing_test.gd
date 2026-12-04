@@ -137,7 +137,7 @@ func _run() -> void:
 		await _wait(left)
 	var pl: Node = arena.get("players")[0]
 	_check("agua llena a los 20 s (water_level >= 0.99)", float(boss.get("water_level")) >= 0.99)
-	_check("en el agua el jugador va al 85 %", is_equal_approx(float(pl.get("speed_mult")), 0.85))
+	_check("en el agua el jugador va al 85 % (water_mult)", is_equal_approx(float(pl.get("water_mult")), 0.85) and is_equal_approx(float(pl.get("speed_mult")), 1.0))
 	boss.set("_cd", 99.0)
 	await _wait_state(boss, ["idle"], 5.0)
 	boss.call("take_hit", int(boss.get("hp")) - int(int(boss.get("MAX_HP")) * float(boss.get("PHASE_AT")[1])) + 1, boss.global_position)
@@ -151,8 +151,44 @@ func _run() -> void:
 	boss.set("state", "idle")
 	boss.call("take_hit", int(boss.get("hp")) + 5, boss.global_position)
 	_check("vida a 0 -> defeated", won[0] and str(boss.get("state")) == "dead" and int(boss.get("hp")) == 0)
-	_check("al morir el jugador recupera su velocidad", is_equal_approx(float(pl.get("speed_mult")), 1.0))
+	_check("al morir el jugador recupera su velocidad", is_equal_approx(float(pl.get("water_mult")), 1.0))
+	await _coop_water()
 	_finish()
+
+
+## Cooperativo: los dos van al 85 % en el agua; otro freno sobre uno no le quita el del agua; reintentar lo quita.
+func _coop_water() -> void:
+	GameState.setup_coop(true)
+	ArenaScript.retry = true
+	get_tree().change_scene_to_file("res://scenes/combat/boss_test.tscn")
+	await _wait(0.5)
+	var arena := await _wait_scene("res://scenes/combat/boss_test.tscn", 10.0)
+	var boss: Node = arena.get("boss") if arena else null
+	var ps: Array = arena.get("players") if arena else []
+	_check("co-op: arena con 2 jugadores", boss != null and ps.size() == 2)
+	if boss == null or ps.size() < 2:
+		GameState.setup_coop(false)
+		return
+	_god(arena)
+	boss.set("water_level", 1.0)
+	await _wait(0.2)
+	_check("co-op: los dos jugadores al 85 % en el agua", is_equal_approx(float(ps[0].get("water_mult")), 0.85) and is_equal_approx(float(ps[1].get("water_mult")), 0.85))
+	ps[0].set("speed_mult", 0.45)
+	await _wait(0.2)
+	_check("co-op: otro freno en el jugador 1 no le quita el del agua", is_equal_approx(float(ps[0].get("water_mult")), 0.85) and is_equal_approx(float(ps[0].get("speed_mult")), 0.45))
+	ps[0].set("speed_mult", 1.0)
+	await _wait(0.2)
+	_check("co-op: al terminar ese freno sigue el del agua", is_equal_approx(float(ps[0].get("water_mult")), 0.85) and is_equal_approx(float(ps[1].get("water_mult")), 0.85))
+	# reintento: la escena se recarga sin agua
+	get_tree().reload_current_scene()
+	await _wait(0.6)
+	var arena2 := await _wait_scene("res://scenes/combat/boss_test.tscn", 10.0)
+	var ps2: Array = arena2.get("players") if arena2 else []
+	var dry := ps2.size() == 2
+	for p2 in ps2:
+		dry = dry and is_equal_approx(float(p2.get("water_mult")), 1.0)
+	_check("reintento: sin agua y velocidad normal", dry and float(arena2.get("boss").get("water_level")) == 0.0)
+	GameState.setup_coop(false)
 
 
 ## Lanza un ataque con la IA en pausa (sin elegir otro) y espera que vuelva a idle (máx. 6 s).

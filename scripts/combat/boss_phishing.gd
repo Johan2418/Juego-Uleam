@@ -48,17 +48,20 @@ const NAMES := {
 	"spear": "SPEAR PHISHING", "ram": "EMBESTIDA",
 }
 ## Pose del sprite al soltar cada ataque (boss_phishing_<pose>) y al prepararlo.
-const ATK_POSE := {"bite": "bite_0", "peek_bite": "snap_0", "bubbles": "spit_0", "cast": "cast_0", "spear": "snap_0", "ram": "ram_0"}
+const ATK_POSE := {"bite": "bite_0", "peek_bite": "bite_0", "bubbles": "spit_0", "cast": "cast_0", "spear": "snap_0", "ram": "ram_0"}
 const WIND_POSE := {"spear": "spear_0", "cast": "lure_0"}
 const BITE_DMG := 2
 const BITE_REACH := 78.0
 
 ## Tanque (fase 1): alto del pez sobre la base según dónde esté.
-const HIDE_HOVER := 55.0
-const PEEK_HOVER := 95.0
-const OUT_HOVER := 115.0
+## (Tank.K = 2.9: fondo del vidrio a ~93 px, borde del vidrio a ~255 px y tapa a ~325 px de la base;
+## el pez de la fase 1 mide ~125 px.)
+const HIDE_HOVER := 100.0     ## dentro del vidrio, flotando sobre el fondo
+const PEEK_HOVER := 215.0     ## asoma la cabeza por la boca de la tapa
+const OUT_HOVER := 250.0      ## fuera del tanque, la cola todavía dentro (tapada por el aro de la tapa)
 const SWIM_HOVER := 14.0
-const IN_SQUEEZE := 0.55
+## Escala del pez durante la fase 1 (vive en el tanque); al reventar el vidrio vuelve a 1.0.
+const IN_SQUEEZE := 0.7
 ## Fase 1: tiempo asomado (ventana de daño) después de cada ataque.
 const EMERGED_TIME := 2.4
 ## Inundación de la fase 2.
@@ -99,7 +102,6 @@ var _victim: Node2D = null
 var _hurt_shape: CollisionShape2D
 var _water: Fx.Water
 var _flood_tw: Tween
-var _wet := {}
 
 
 func _ready() -> void:
@@ -166,7 +168,8 @@ func _physics_process(delta: float) -> void:
 			body.face = signf(dx)
 	if is_instance_valid(tank):
 		# el vidrio tapa al pez escondido; asomado, el pez sale por delante
-		tank.z_index = (z_index + 1) if (phase == 1 and not emerged) else (z_index - 1 if not tank.broken else 0)
+		# el tanque va detrás del pez y su frente (agua, paredes, base) delante: el pez queda dentro
+		tank.z_index = (z_index - 1) if not tank.broken else 0
 	_update_hurtbox()
 	if _dashing:
 		for v in _victims():
@@ -210,7 +213,7 @@ func _update_hurtbox() -> void:
 	var rs := _hurt_shape.shape as RectangleShape2D
 	if phase == 1 and is_instance_valid(tank) and not tank.broken:
 		var top := body.hover + 150.0 * body.squeeze
-		rs.size = Vector2(150, top)
+		rs.size = Vector2(180, top)
 		_hurt_shape.position = Vector2(0, -top * 0.5)
 	else:
 		var h := 150.0 * body.scale_mult
@@ -373,23 +376,20 @@ func _all_players() -> Array:
 	return get_tree().get_nodes_in_group("player") if is_inside_tree() else []
 
 
-## Agua por encima del 30 %: cada jugador va al 85 %. Si otro efecto lo frena más, se respeta;
-## cuando ese efecto le devuelve la velocidad normal, el agua lo vuelve a frenar.
+## Agua por encima del 30 %: cada jugador va al 85 %. Es su propio multiplicador (water_mult del jugador,
+## que se combina con speed_mult): otro efecto que frene o devuelva la velocidad no lo toca.
+## Al morir el jefe o salir de la arena se quita; al reintentar la escena se recarga con jugadores nuevos.
 func _apply_water() -> void:
-	var wet := water_level > WATER_SLOW_AT and state != "dead"
+	var m := WATER_SLOW if water_level > WATER_SLOW_AT and state != "dead" else 1.0
 	for pl in _all_players():
-		if not is_instance_valid(pl) or pl.get("speed_mult") == null:
-			continue
-		var id: int = pl.get_instance_id()
-		var sm := float(pl.get("speed_mult"))
-		if wet:
-			if sm >= 1.0:
-				pl.set("speed_mult", WATER_SLOW)
-			_wet[id] = true
-		elif _wet.has(id):
-			if is_equal_approx(sm, WATER_SLOW):
-				pl.set("speed_mult", 1.0)
-			_wet.erase(id)
+		if is_instance_valid(pl) and "water_mult" in pl and float(pl.get("water_mult")) != m:
+			pl.set("water_mult", m)
+
+
+func _exit_tree() -> void:
+	for pl in _all_players():
+		if is_instance_valid(pl) and "water_mult" in pl:
+			pl.set("water_mult", 1.0)
 
 
 # --- Tanque (fase 1) -------------------------------------------------------------------
@@ -410,18 +410,18 @@ func _spawn_props() -> void:
 func _look(mode: String, time: float = 0.3) -> void:
 	match mode:
 		"hidden":
-			body.pose = "hide_0"
+			body.pose = ""
 			_tw(body, "squeeze", IN_SQUEEZE, time)
 			_tw(body, "hover", HIDE_HOVER, time)
 			_tw(body, "lure_glow", 1.0, time)
 		"peek":
 			body.pose = "peek_0"
-			_tw(body, "squeeze", IN_SQUEEZE + 0.05, time)
+			_tw(body, "squeeze", IN_SQUEEZE, time)
 			_tw(body, "hover", PEEK_HOVER, time)
 			_tw(body, "lure_glow", 0.6, time)
 		"out":
 			body.pose = ""
-			_tw(body, "squeeze", 1.0, time)
+			_tw(body, "squeeze", IN_SQUEEZE if phase == 1 else 1.0, time)
 			_tw(body, "hover", OUT_HOVER, time)
 			_tw(body, "lure_glow", 0.0, time)
 		"swim":
@@ -510,7 +510,7 @@ func _atk_peek_bite(tok: int) -> void:
 	body.act(0.4)
 	var head := global_position + Vector2(0, -body.hover - 80.0)
 	var tw := create_tween()
-	tw.tween_property(body, "reach", (spot - head) * 0.6, 0.1).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(body, "reach", ((spot - head) * 0.3).limit_length(70.0), 0.1).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	tw.tween_interval(0.22)
 	tw.tween_property(body, "reach", Vector2.ZERO, 0.28).set_trans(Tween.TRANS_SINE)
 	_tweens.append(tw)
@@ -842,9 +842,9 @@ func _clear_world() -> void:
 func start_intro(skip: bool) -> void:
 	state = "intro"
 	# el tanque va un poco más abajo que el centro para que el pez asomado entre en pantalla
-	position += Vector2(0, 160)
+	position += Vector2(0, 190)
 	_spawn_props.call_deferred()
-	body.pose = "hide_0"
+	body.pose = ""
 	body.squeeze = IN_SQUEEZE
 	body.hover = HIDE_HOVER
 	body.lure_glow = 1.0
