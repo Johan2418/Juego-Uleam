@@ -491,6 +491,11 @@ func _start_fight() -> void:
 
 
 func _music_stream(part: String, loop: bool, loop_from: float = 0.0) -> AudioStream:
+	# Un boss puede elegir su variante (p. ej. Memory Leak: la música de la fase cambia según su forma).
+	if boss and is_instance_valid(boss) and boss.has_method("music_variant"):
+		var v: String = boss.call("music_variant", part)
+		if v != "" and ResourceLoader.exists(MUSIC_DIR + boss_kind + "_" + v + ".ogg"):
+			part = v
 	var path: String = MUSIC_DIR + boss_kind + "_" + part + ".ogg"
 	if part == "lose":
 		path = MUSIC_DIR + "lose.ogg"

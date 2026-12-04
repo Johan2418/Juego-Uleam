@@ -1504,6 +1504,16 @@ func _arena() -> Node:
 	return a if a != null and a.has_method("music_cue") else null
 
 
+## La arena pregunta qué loop tocar: cada fase usa la capa de la forma que tomó el metal
+## (leak_p<fase>_<forma>.ogg, de tools/leak_music.py). "" = el loop normal.
+func music_variant(part: String) -> String:
+	if part.length() == 2 and part[0] == "p" and part[1].is_valid_int():
+		var n := int(part[1])
+		if n >= 1 and n <= forms.size():
+			return "%s_%s" % [part, forms[n - 1]]
+	return ""
+
+
 func _music(part: String) -> void:
 	var a := _arena()
 	if a:
