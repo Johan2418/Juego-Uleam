@@ -874,6 +874,9 @@ func _story_victory(rank: String, secs: int) -> void:
 	if boss_kind == "leak":
 		await _story_victory_leak(rank, secs)
 		return
+	if boss_kind == "phishing":
+		await _story_victory_phishing(rank, secs)
+		return
 	GameState.story_set("sudo_beaten", true)
 	GameState.story_set("tutorial_done", true)
 	Epic.cam_zoom(get_tree(), 1.15, 0.8)
@@ -913,6 +916,31 @@ func _story_victory_leak(rank: String, secs: int) -> void:
 	])
 	await d.finished
 	load(STORY_INTERIOR).entry = "leak_win"
+	var layer := CanvasLayer.new()
+	layer.layer = 40
+	add_child(layer)
+	var fade := ColorRect.new()
+	fade.color = Color(0, 0, 0, 0)
+	fade.size = Vector2(1280, 720)
+	fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(fade)
+	var tw := fade.create_tween()
+	tw.tween_property(fade, "color:a", 1.0, 0.8)
+	await tw.finished
+	get_tree().change_scene_to_file(return_scene)
+
+
+## Historia: venciste a PHISHING; Sudo cierra con dos líneas y se vuelve al lab de biología marina.
+## Solo guarda phishing_beaten (no toca sudo_beaten ni leak_beaten).
+func _story_victory_phishing(rank: String, secs: int) -> void:
+	GameState.story_set("phishing_beaten", true)
+	await get_tree().create_timer(0.8).timeout
+	var d: Node = Dialogue.say(self, [
+		["SUDO", "Enlace bloqueado. Rango %s en %d:%02d: no picaste el anzuelo." % [rank, secs / 60, secs % 60], "proud"],
+		["SUDO", "Si algo brilla demasiado o te pide prisa, desconfía. Vamos, todavía hay más procesos sueltos.", "serious"],
+	])
+	await d.finished
+	load(STORY_INTERIOR).entry = "phishing_win"
 	var layer := CanvasLayer.new()
 	layer.layer = 40
 	add_child(layer)

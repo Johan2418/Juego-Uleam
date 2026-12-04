@@ -9,6 +9,9 @@ const Spr := preload("res://scripts/combat/boss_sprites.gd")
 const Dialogue := preload("res://scripts/story/dialogue.gd")
 const Epic := preload("res://scripts/combat/epic_fx.gd")
 const SudoHelp := preload("res://scripts/combat/sudo_help.gd")
+const Interior := preload("res://scripts/story/fcvt_interior.gd")
+const INTERIOR_SCENE := "res://scenes/story/fcvt_interior.tscn"
+const ARENA_SCENE := "res://scenes/combat/boss_test.tscn"
 var capture := false
 var _frame := 0
 var _cap := 0
@@ -224,6 +227,7 @@ func _coop_water() -> void:
 	await _coop_final(arena2)
 	await _finale()
 	await _esc_swallowed()
+	await _story()
 	GameState.setup_coop(false)
 
 
@@ -604,3 +608,80 @@ func _esc_swallowed() -> void:
 		boss2 != null and int(boss2.get("phase")) == 1 and boss2.get("interior") == null and not bool(boss2.get("dark"))
 		and ArenaScript.ARENA.has_point(pl2.global_position) and is_equal_approx(Engine.time_scale, 1.0)
 		and get_tree().get_nodes_in_group("phishing_lure").is_empty())
+
+
+## Historia (Task 8): en lab_bio, acercarse al tanque empieza el encuentro con PHISHING; al ganar se guarda
+## phishing_beaten (y NO sudo_beaten ni leak_beaten), se vuelve a lab_bio, no se vuelve a disparar y el tanque
+## ofrece la revancha. Al final se devuelve el progreso del jugador como estaba.
+func _story() -> void:
+	var saved_story: Dictionary = GameState.story.duplicate(true)
+	var saved_defeated: Dictionary = GameState.bosses_defeated.duplicate(true)
+	var saved_last: String = GameState.last_won
+	var saved_mode: String = GameState.mode
+	GameState.setup_coop(false)
+	GameState.mode = "story"
+	GameState.story_set("phishing_beaten", false)
+	var sudo0: Variant = GameState.story_get("sudo_beaten", null)
+	var leak0: Variant = GameState.story_get("leak_beaten", null)
+	Dialogue.auto_choice = 0
+	Interior.room_id = "lab_bio"
+	Interior.entry = ""
+	get_tree().change_scene_to_file(INTERIOR_SCENE)
+	await _wait(0.5)
+	var lab := await _wait_scene(INTERIOR_SCENE, 10.0)
+	await _wait(0.8)
+	var marker: Node2D = lab.get("_stain") if lab else null
+	_check("historia: lab_bio con la luz del señuelo en el tanque", lab != null and marker != null and str(lab.call("boss_kind")) == "phishing")
+	if marker == null:
+		_restore_story(saved_story, saved_defeated, saved_last, saved_mode)
+		return
+	var pl: Node2D = lab.get("players")[0]
+	pl.global_position = marker.global_position + Vector2(0, 96)
+	var arena := await _wait_scene(ARENA_SCENE, 25.0)
+	_check("historia: cerca del tanque -> arena con PHISHING (story)", arena != null and ArenaScript.boss_kind == "phishing" and ArenaScript.story)
+	if arena == null:
+		_restore_story(saved_story, saved_defeated, saved_last, saved_mode)
+		return
+	var boss: Node = arena.get("boss")
+	_god(arena)
+	await _wait_state(boss, ["hidden", "idle"], 25.0)
+	boss.call("_die")
+	var back := await _wait_scene(INTERIOR_SCENE, 30.0)
+	await _wait(1.0)
+	_check("historia: al ganar vuelve a lab_bio", back != null and Interior.room_id == "lab_bio")
+	_check("historia: guarda phishing_beaten", bool(GameState.story_get("phishing_beaten", false)))
+	_check("historia: no toca sudo_beaten ni leak_beaten", GameState.story_get("sudo_beaten", null) == sudo0 and GameState.story_get("leak_beaten", null) == leak0)
+	if back == null:
+		_restore_story(saved_story, saved_defeated, saved_last, saved_mode)
+		return
+	# ya vencido: acercarse al tanque no vuelve a empezar la pelea; ofrece la revancha
+	var pl2: Node2D = back.get("players")[0]
+	var m2: Node2D = back.get("_stain")
+	pl2.global_position = m2.global_position + Vector2(0, 96)
+	await _wait(2.0)
+	_check("historia: vencido, el tanque no vuelve a disparar la pelea", get_tree().current_scene == back and not bool(back.get("_encounter")))
+	_check("historia: junto al tanque se ofrece la revancha", bool(m2.get("near")))
+	var ev := InputEventAction.new()
+	ev.action = "interact"
+	ev.pressed = true
+	Input.parse_input_event(ev)
+	var arena2 := await _wait_scene(ARENA_SCENE, 15.0)
+	_check("historia: revancha -> arena con PHISHING", arena2 != null and ArenaScript.boss_kind == "phishing")
+	if arena2:
+		# Esc desde la pelea de la historia vuelve a lab_bio
+		await _wait(1.0)
+		var esc := InputEventAction.new()
+		esc.action = "back"
+		esc.pressed = true
+		Input.parse_input_event(esc)
+		var back2 := await _wait_scene(INTERIOR_SCENE, 10.0)
+		_check("historia: Esc en la pelea vuelve a lab_bio", back2 != null and Interior.room_id == "lab_bio")
+	_restore_story(saved_story, saved_defeated, saved_last, saved_mode)
+
+
+func _restore_story(st: Dictionary, defeated: Dictionary, last: String, mode: String) -> void:
+	GameState.story = st
+	GameState.bosses_defeated = defeated
+	GameState.last_won = last
+	GameState.mode = mode
+	GameState.save_progress()

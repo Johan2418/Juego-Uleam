@@ -7,10 +7,13 @@ extends Node2D
 ## Arte: assets/sprites/map_fcvt/ (pisos.png, pared_<sala>.png, zona_<pieza>.png). Lo que falte se dibuja provisional.
 ## Las zonas (data["zones"]) marcan dónde se pelea: ahí irán los enemigos de cada sala.
 ## Escena: scenes/story/fcvt_interior.tscn. Esc vuelve a la portada.
-## JEFE del Lab. de cómputo: MEMORY LEAK (boss_leak.gd). Al acercarse al frente del aula (o a los racks) en el
-## modo Historia sale el metal líquido del servidor y empieza la pelea en boss_arena.gd (story = true);
-## al terminar se vuelve aquí (`entry` = "leak_win" / "leak_lose"). Ya vencido, la mancha de metal
-## junto a los racks ofrece la revancha.
+## JEFES de sala (ROOM_BOSS): en el modo Historia, al acercarse sale el jefe y empieza la pelea en
+## boss_arena.gd (story = true); al terminar se vuelve aquí (`entry` = "<jefe>_win" / "<jefe>_lose").
+## Ya vencido, la marca del jefe ofrece la revancha (interactuar).
+##   Lab. de cómputo: MEMORY LEAK (boss_leak.gd), mancha de metal junto a los racks; se dispara al pasar
+##     al frente del aula (fila trigger_row) o al acercarse a la mancha.
+##   Lab. de biología marina: PHISHING (boss_phishing.gd), la luz del señuelo dentro del tanque cilíndrico;
+##     se dispara al acercarse al tanque.
 
 const Layout := preload("res://scripts/story/interiores_layout.gd")
 const MapScript := preload("res://scripts/story/fcvt_map.gd")
@@ -30,11 +33,34 @@ static var room_id: String = "lab_comp"
 static var entry: String = ""
 const ArenaScript := preload("res://scripts/combat/boss_arena.gd")
 const ARENA_SCENE := "res://scenes/combat/boss_test.tscn"
-## Jefe de cada sala (por ahora solo el Lab. de cómputo).
-const ROOM_BOSS := {"lab_comp": "leak"}
-## Dónde está la mancha de metal (en tiles) y desde qué fila se dispara el encuentro.
-const STAIN_TILE := Vector2(29.5, 6.2)
-const TRIGGER_ROW := 8.5
+## Jefe de cada sala: kind (boss_kind de la arena), anchor (dónde está su marca, en tiles), cómo se dispara
+## (trigger_row: pasar por encima de esa fila, o trigger_radius: acercarse a la marca, en px), return_row (fila
+## donde aparece al volver de la arena, fuera del disparo), nombre, mensaje al ganar, diálogo de aparición
+## y pregunta de la revancha. marker: "stain" (mancha de metal) o "lure" (luz del señuelo en el tanque).
+const ROOM_BOSS := {
+	"lab_comp": {
+		"kind": "leak", "anchor": Vector2(29.5, 6.2), "trigger_row": 8.5, "return_row": 10.5,
+		"name": "MEMORY LEAK", "win_msg": "MEMORY LEAK derrotado · AYUDAS desbloqueadas (%s)", "marker": "stain",
+		"intro": [
+			["SISTEMA", "> ALERTA: proceso desconocido en el servidor del laboratorio.", "neutral"],
+			["SISTEMA", "> uso de memoria: 97%... 99%... 100%", "neutral"],
+			["???", "...COPIANDO... COPIANDO... USUARIO DETECTADO.", "neutral"],
+		],
+		"rematch": "> Quedan restos de memory_leak.exe en el servidor. ¿Volver a enfrentarlo?",
+	},
+	"lab_bio": {
+		"kind": "phishing", "anchor": Vector2(17.0, 12.0), "trigger_radius": 110.0, "return_row": 19.5,
+		"name": "PHISHING", "win_msg": "PHISHING derrotado", "marker": "lure",
+		"intro": [
+			["SISTEMA", "> ALERTA: enlace sospechoso en la red del laboratorio.", "neutral"],
+			["SISTEMA", "> asunto: ¡FELICIDADES! Ganaste un premio. Haz clic aquí.", "neutral"],
+			["???", "...glub... ¿Quieres tu premio? Acércate a la luz...", "neutral"],
+		],
+		"rematch": "> Algo sigue brillando dentro del tanque. ¿Volver a enfrentarlo?",
+	},
+}
+## Distancia a la marca para ofrecer la revancha (px).
+const NEAR_R := 90.0
 var _stain: Node2D
 var _encounter := false
 
@@ -80,11 +106,16 @@ func _ready() -> void:
 	var back_from := entry
 	entry = ""
 	if ROOM_BOSS.has(room_id):
+		var cfg := room_boss()
 		_stain = Stain.new()
-		_stain.position = STAIN_TILE * T
+		_stain.position = (cfg["anchor"] as Vector2) * T
+		_stain.set("style", str(cfg.get("marker", "stain")))
+		_stain.set("boss_name", str(cfg.get("name", "")))
+		if str(cfg.get("marker", "stain")) == "lure":
+			_stain.z_index = 2      ## la luz se ve dentro del tanque (por delante del sprite)
 		objects.add_child(_stain)
 		if back_from != "":
-			spawn = Vector2(size.x * T * 0.5, (TRIGGER_ROW + 2.0) * T)
+			spawn = Vector2(size.x * T * 0.5, float(cfg.get("return_row", size.y - 2.6)) * T)
 	players = Coop.spawn(objects, spawn, TITLE_SCENE)
 	for p in players:
 		var cam := p.get_node_or_null("Camera2D") as Camera2D
@@ -99,13 +130,22 @@ func _ready() -> void:
 	_hud.map = self
 	add_child(_hud)
 	_hud.area("%s · %s" % [data["name"], data["building"]])
-	if back_from.ends_with("_win"):
-		_hud.area("MEMORY LEAK derrotado · AYUDAS desbloqueadas (%s)" % GameState.btn("help"))
+	if back_from.ends_with("_win") and ROOM_BOSS.has(room_id):
+		var msg := str(room_boss().get("win_msg", ""))
+		_hud.area(msg % GameState.btn("help") if msg.contains("%s") else msg)
 	_update_stain()
 
 
+func room_boss() -> Dictionary:
+	return ROOM_BOSS.get(room_id, {})
+
+
+func boss_kind() -> String:
+	return str(room_boss().get("kind", ""))
+
+
 func boss_beaten() -> bool:
-	return bool(GameState.story_get(ROOM_BOSS.get(room_id, "") + "_beaten", false))
+	return bool(GameState.story_get(boss_kind() + "_beaten", false))
 
 
 func _update_stain() -> void:
@@ -129,18 +169,14 @@ func _start_encounter(first: bool) -> void:
 				for k in 10:
 					tw.tween_property(cam, "offset", Vector2(randf_range(-6, 6), randf_range(-6, 6)), 0.05)
 				tw.tween_property(cam, "offset", Vector2.ZERO, 0.05)
-		var d: Node = Dialogue.say(self, [
-			["SISTEMA", "> ALERTA: proceso desconocido en el servidor del laboratorio.", "neutral"],
-			["SISTEMA", "> uso de memoria: 97%... 99%... 100%", "neutral"],
-			["???", "...COPIANDO... COPIANDO... USUARIO DETECTADO.", "neutral"],
-		])
+		var d: Node = Dialogue.say(self, room_boss().get("intro", []))
 		await d.finished
 	_go_boss()
 
 
 func _go_boss() -> void:
 	ArenaScript.retry = false
-	ArenaScript.boss_kind = str(ROOM_BOSS[room_id])
+	ArenaScript.boss_kind = boss_kind()
 	ArenaScript.story = true
 	ArenaScript.return_scene = scene_file_path if scene_file_path != "" else "res://scenes/story/fcvt_interior.tscn"
 	_going = true
@@ -155,7 +191,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 	_encounter = true
 	Dialogue.lock_players(get_tree(), true)
-	var d: Node = Dialogue.say(self, [["SISTEMA", "> Quedan restos de memory_leak.exe en el servidor. ¿Volver a enfrentarlo?", "neutral"]], ["Sí, revancha", "Ahora no"])
+	var d: Node = Dialogue.say(self, [["SISTEMA", str(room_boss().get("rematch", "> ¿Volver a enfrentarlo?")), "neutral"]], ["Sí, revancha", "Ahora no"])
 	await d.finished
 	if int(d.get("choice")) == 0:
 		_encounter = false
@@ -249,14 +285,22 @@ func _process(_delta: float) -> void:
 	if _going:
 		return
 	if _stain and not _encounter:
+		var cfg := room_boss()
+		var near_r := maxf(NEAR_R, float(cfg.get("trigger_radius", 0.0)))
 		var near := false
 		for p in players:
-			if is_instance_valid(p) and (p as Node2D).global_position.distance_to(_stain.global_position) < 90.0:
+			if is_instance_valid(p) and (p as Node2D).global_position.distance_to(_stain.global_position) < near_r:
 				near = true
 		_stain.set("near", near and boss_beaten())
 		if not boss_beaten() and GameState.is_story():
 			for p in players:
-				if is_instance_valid(p) and ((p as Node2D).global_position.y < TRIGGER_ROW * T or near):
+				if not is_instance_valid(p):
+					continue
+				var at := (p as Node2D).global_position
+				var hit := near
+				if cfg.has("trigger_row"):
+					hit = hit or at.y < float(cfg["trigger_row"]) * T
+				if hit:
 					_start_encounter(true)
 					return
 	var door_x := size.x * T * 0.5
@@ -370,6 +414,9 @@ class Piece extends Node2D:
 ## después queda quieta y ofrece la revancha.
 class Stain extends Node2D:
 	const STAIN_PNG := "res://assets/sprites/bosses/leak/boss_leak_stain.png"
+	const LURE := Color("4fe3f0")
+	var style := "stain"          ## "stain" (mancha de metal) o "lure" (luz del señuelo dentro del tanque)
+	var boss_name := "MEMORY LEAK"
 	var beaten := false
 	var near := false
 	var boil := false
@@ -380,6 +427,9 @@ class Stain extends Node2D:
 		queue_redraw()
 
 	func _draw() -> void:
+		if style == "lure":
+			_draw_lure()
+			return
 		var w := 30.0 + (sin(t * 3.0) * 3.0 if not beaten else 0.0) + (10.0 * sin(t * 20.0) if boil else 0.0)
 		# mancha de grokbot (boss_leak_stain) si existe
 		var tex: Texture2D = load(STAIN_PNG) if ResourceLoader.exists(STAIN_PNG) else null
@@ -405,6 +455,29 @@ class Stain extends Node2D:
 				draw_circle(Vector2(-12 + i * 12, -4 - k * 14), 3 * (1.0 - k), Color(0.8, 0.84, 0.9, 1.0 - k))
 		if near:
 			var f := ThemeDB.fallback_font
-			var txt := "%s  revancha: MEMORY LEAK" % GameState.btn("interact")
+			var txt := "%s  revancha: %s" % [GameState.btn("interact"), boss_name]
 			draw_string_outline(f, Vector2(-120, -40), txt, HORIZONTAL_ALIGNMENT_CENTER, 240, 14, 4, Color(0, 0, 0, 0.9))
 			draw_string(f, Vector2(-120, -40), txt, HORIZONTAL_ALIGNMENT_CENTER, 240, 14, Color(0.85, 0.9, 1.0))
+
+	## La luz del señuelo nadando dentro del tanque (apagada y quieta una vez vencido).
+	func _draw_lure() -> void:
+		var a := 0.35 if beaten else 1.0
+		var p := Vector2(sin(t * 0.9) * 20.0, sin(t * 1.7) * 10.0 - 10.0)
+		if boil:
+			p += Vector2(randf_range(-4, 4), randf_range(-4, 4))
+		var pulse := 0.75 + 0.25 * sin(t * (12.0 if boil else 4.0))
+		# halo cálido para que se distinga del agua (también cian) del tanque
+		draw_circle(p, 30.0 * pulse, Color(1.0, 0.95, 0.6, 0.22 * a))
+		draw_circle(p, 18.0 * pulse, Color(LURE, 0.7 * a))
+		draw_circle(p, 8.0, Color(1, 1, 0.9, a))
+		draw_line(p + Vector2(0, -8), p + Vector2(12, -28), Color(0.15, 0.1, 0.25, 0.8 * a), 2.0)
+		if not beaten:
+			var f2 := ThemeDB.fallback_font
+			var y := -46.0 + sin(t * 5.0) * 4.0
+			draw_string_outline(f2, Vector2(-10, y), "!", HORIZONTAL_ALIGNMENT_CENTER, 20, 22, 5, Color(0, 0, 0, 0.9))
+			draw_string(f2, Vector2(-10, y), "!", HORIZONTAL_ALIGNMENT_CENTER, 20, 22, Color(1, 0.95, 0.5))
+		if near:
+			var f := ThemeDB.fallback_font
+			var txt := "%s  revancha: %s" % [GameState.btn("interact"), boss_name]
+			draw_string_outline(f, Vector2(-120, -70), txt, HORIZONTAL_ALIGNMENT_CENTER, 240, 14, 4, Color(0, 0, 0, 0.9))
+			draw_string(f, Vector2(-120, -70), txt, HORIZONTAL_ALIGNMENT_CENTER, 240, 14, Color(0.8, 1.0, 1.0))
