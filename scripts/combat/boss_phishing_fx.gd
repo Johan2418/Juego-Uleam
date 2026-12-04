@@ -120,7 +120,7 @@ class Body extends Node2D:
 		else:
 			n = "idle_%d" % (int(t * 2.5) % 2)
 		if scale_mult > 1.0 and not n.begins_with("whale_") and not n.begins_with("morph_"):
-			var w := "whale_" + ("idle_0" if n.begins_with("idle") else ("swim_0" if n.begins_with("swim") else ("hurt_0" if n == "hurt_0" else "idle_0")))
+			var w := "whale_" + ("idle_0" if n.begins_with("idle") else ("swim_0" if n.begins_with("swim") else ("hurt_0" if n in ["hurt_0", "dazed_0"] else "idle_0")))
 			if Spr.tex("boss_phishing_" + w) != null:
 				n = w
 		return n
@@ -530,7 +530,7 @@ class Zone extends PHazard:
 			ellipse(Vector2.ZERO, Vector2(rx, rx * 0.5), Color(1, 1, 1, 0.35 * a))
 
 
-## Carril rojo (embestida): rectángulo desde `global_position` hacia `dir`.
+## Carril rojo (embestida, tragar): rectángulo desde `global_position` hacia `dir`.
 class Lane extends Node2D:
 	var dir := Vector2.RIGHT
 	var length := 420.0
@@ -540,6 +540,15 @@ class Lane extends Node2D:
 
 	func _ready() -> void:
 		z_index = -4
+		add_to_group("phishing_warn")
+
+	## Oscuridad (fase 3): círculos que dejan ver el aviso entero.
+	func reveal_points() -> Array:
+		var out: Array = []
+		var n := maxi(2, int(length / 110.0) + 1)
+		for i in n:
+			out.append([global_position + dir * length * (float(i) / (n - 1)), width * 0.75])
+		return out
 
 	func _process(delta: float) -> void:
 		t += delta
@@ -1047,3 +1056,193 @@ class RoomLight extends Node2D:
 		if level <= 0.01:
 			return
 		draw_rect(arena.grow(200.0), Color(0.06, 0.16, 0.18, 0.8 * level))
+
+
+# ====================================================================================
+# FASE 3: OSCURIDAD, OLA y SUCCIÓN
+# ====================================================================================
+
+## Sala a oscuras (CanvasLayer 4: por debajo del HUD del jugador y del jefe, del QTE y de Sudo).
+## Siempre se ve: un círculo de 90 px alrededor de cada jugador, 60 px en cada señuelo (y en la luz
+## del pez), los peligros activos y los avisos (grupo "phishing_warn" con reveal_points()).
+## reveal(pos, r, t) agrega un círculo durante t s. Con la sala iluminada (pecera) se despeja.
+class Darkness extends CanvasLayer:
+	const MAX_HOLES := 48
+	const MAX_ALPHA := 0.9
+	var boss: Node2D
+	var alpha := 0.0
+	var last_reveal_ms := -1
+	var _extra: Array = []       ## [pos global, r, t restante]
+	var _rect: ColorRect
+	var _mat: ShaderMaterial
+
+	func _ready() -> void:
+		layer = 4
+		_rect = ColorRect.new()
+		_rect.size = Vector2(1280, 720)
+		_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var sh := Shader.new()
+		sh.code = """
+shader_type canvas_item;
+uniform vec4 holes[48];
+uniform int count = 0;
+uniform float alpha = 0.0;
+uniform vec2 size = vec2(1280.0, 720.0);
+void fragment() {
+	vec2 p = UV * size;
+	float a = alpha;
+	for (int i = 0; i < 48; i++) {
+		if (i >= count) { break; }
+		float d = distance(p, holes[i].xy);
+		a *= smoothstep(holes[i].z - holes[i].w, holes[i].z, d);
+	}
+	COLOR = vec4(0.01, 0.02, 0.05, a);
+}
+"""
+		_mat = ShaderMaterial.new()
+		_mat.shader = sh
+		_rect.material = _mat
+		add_child(_rect)
+
+	func reveal(pos: Vector2, r: float, t: float) -> void:
+		_extra.append([pos, r, t])
+		last_reveal_ms = Time.get_ticks_msec()
+
+	func _process(delta: float) -> void:
+		var want := 0.0
+		if is_instance_valid(boss) and bool(boss.get("dark")) and not bool(boss.get("lit")):
+			want = MAX_ALPHA
+		alpha = move_toward(alpha, want, delta * (3.0 if want < alpha else 1.2))
+		for e in _extra:
+			e[2] -= delta
+		_extra = _extra.filter(func(e: Array) -> bool: return e[2] > 0.0)
+		visible = alpha > 0.005
+		if not visible:
+			return
+		var holes: Array = []
+		var tree := get_tree()
+		for p in tree.get_nodes_in_group("player"):
+			if is_instance_valid(p):
+				holes.append([(p as Node2D).global_position + Vector2(0, -30), 90.0])
+		if is_instance_valid(boss):
+			var b: Node = boss.get("body")
+			if b and float(b.get("scale_mult")) > 0.0:
+				holes.append([boss.call("lure_point"), 60.0])
+		for l in tree.get_nodes_in_group("phishing_lure"):
+			holes.append([(l as Node2D).global_position + Vector2(0, -16), 60.0])
+		for w in tree.get_nodes_in_group("phishing_warn"):
+			if w.has_method("reveal_points"):
+				holes.append_array(w.call("reveal_points"))
+		for e in _extra:
+			holes.append([e[0], e[1]])
+		for h in tree.get_nodes_in_group("boss_hazard"):
+			if h is Node2D:
+				var rx: Variant = h.get("rx")
+				holes.append([(h as Node2D).global_position, maxf(50.0, float(rx) * 1.1) if rx != null else 50.0])
+		var ct := get_viewport().get_canvas_transform()
+		var arr := PackedVector4Array()
+		for i in mini(holes.size(), MAX_HOLES):
+			var sp: Vector2 = ct * (holes[i][0] as Vector2)
+			var r: float = holes[i][1]
+			arr.append(Vector4(sp.x, sp.y, r, r * 0.35))
+		while arr.size() < MAX_HOLES:
+			arr.append(Vector4(-9999, -9999, 0, 0))
+		_mat.set_shader_parameter("holes", arr)
+		_mat.set_shader_parameter("count", mini(holes.size(), MAX_HOLES))
+		_mat.set_shader_parameter("alpha", alpha)
+
+
+## OLA: barre una mitad de la sala (aviso rojo, luego la ola de p_wave de lado a lado). No se bloquea: rodar.
+class Wave extends PHazard:
+	var rect: Rect2               ## mitad de la sala
+	var from_left := true
+	var warn := 0.9
+	var sweep := 0.8
+	var dmg := 2
+	var t := 0.0
+
+	func _ready() -> void:
+		z_index = 5
+		add_to_group("phishing_warn")
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+
+	func _front() -> float:
+		var k := clampf((t - warn) / sweep, 0.0, 1.0)
+		return lerpf(rect.position.x, rect.end.x, k) if from_left else lerpf(rect.end.x, rect.position.x, k)
+
+	func reveal_points() -> Array:
+		var out: Array = []
+		for ix in 3:
+			for iy in 3:
+				out.append([rect.position + Vector2(rect.size.x * (ix + 0.5) / 3.0, rect.size.y * (iy + 0.5) / 3.0), 150.0])
+		return out
+
+	func _process(delta: float) -> void:
+		t += delta
+		global_position = Vector2.ZERO
+		if t >= warn and t <= warn + sweep:
+			var fx := _front()
+			for v in victims():
+				_victim = v
+				var f := player_feet()
+				if rect.has_point(f) and absf(f.x - fx) < 46.0 and first_hit():
+					hurt(dmg, true)
+			_victim = null
+		if t > warn + sweep + 0.3:
+			queue_free()
+			return
+		queue_redraw()
+
+	func _draw() -> void:
+		if t < warn:
+			var k := t / warn
+			draw_rect(rect, Color(DANGER, 0.1 + 0.14 * k))
+			draw_rect(rect, Color(DANGER, 0.85), false, 3.0)
+			var f := ThemeDB.fallback_font
+			draw_string_outline(f, rect.get_center() + Vector2(-80, 0), "¡OLA!", HORIZONTAL_ALIGNMENT_CENTER, 160, 28, 6, Color(0, 0, 0, 0.8))
+			draw_string(f, rect.get_center() + Vector2(-80, 0), "¡OLA!", HORIZONTAL_ALIGNMENT_CENTER, 160, 28, Color(1, 0.5, 0.4, 0.6 + 0.4 * k))
+			return
+		var fx := _front()
+		var a := clampf(1.0 - (t - warn - sweep) / 0.3, 0.0, 1.0)
+		var tex := Spr.tex("boss_phishing_p_wave")
+		var flip := not from_left
+		draw_rect(Rect2(minf(fx, rect.position.x if from_left else fx), rect.position.y, absf(fx - (rect.position.x if from_left else rect.end.x)), rect.size.y), Color(0.15, 0.45, 0.7, 0.25 * a))
+		if tex:
+			var hgt := 110.0
+			var k2 := hgt / tex.get_height()
+			var y := rect.position.y
+			while y < rect.end.y:
+				draw_set_transform(Vector2(fx, y + hgt), 0.0, Vector2(k2 * (-1.0 if flip else 1.0), k2))
+				draw_texture(tex, Vector2(-tex.get_width(), -tex.get_height()), Color(1, 1, 1, a))
+				draw_set_transform(Vector2.ZERO)
+				y += hgt * 0.8
+
+
+## SUCCIÓN (whale_inhale): rayas que van hacia la boca.
+class Suction extends Node2D:
+	var mouth := Vector2.ZERO
+	var life := 1.5
+	var radius := 360.0
+	var t := 0.0
+
+	func _ready() -> void:
+		z_index = 6
+		add_to_group("phishing_warn")
+
+	func reveal_points() -> Array:
+		return [[mouth, 170.0]]
+
+	func _process(delta: float) -> void:
+		t += delta
+		if t > life:
+			queue_free()
+			return
+		queue_redraw()
+
+	func _draw() -> void:
+		for i in 18:
+			var a := i * TAU / 18.0 + t * 0.6
+			var k := fposmod(t * 1.6 + i * 0.37, 1.0)
+			var p0 := mouth + Vector2.from_angle(a) * radius * (1.0 - k)
+			var p1 := mouth + Vector2.from_angle(a) * radius * maxf(0.0, 1.0 - k - 0.12)
+			draw_line(p0, p1, Color(0.75, 0.95, 1.0, 0.65 * k), 3.0)

@@ -150,15 +150,40 @@ func _run() -> void:
 	boss.call("take_hit", int(boss.get("hp")) - int(int(boss.get("MAX_HP")) * float(boss.get("PHASE_AT")[1])) + 1, boss.global_position)
 	_check("baja del umbral -> fase 3 WHALING", int(boss.get("phase")) == 3 and phases.size() == 2 and phases[1][1] == "WHALING")
 	await _wait_state(boss, ["idle", "attack"], 16.0)
+	await _phase3(arena, boss)
+	# --- derrota en la fase 3 + reintento: todo vuelve a empezar (Review Focus 5)
+	boss.call("spawn_lures", 2, 0)
+	await _wait(0.3)
+	_check("antes de perder: oscuro, con agua y señuelos", bool(boss.get("dark")) and float(boss.get("water_level")) > 0.5 and get_tree().get_nodes_in_group("phishing_lure").size() > 0)
+	arena.call("_lose")
+	await _wait(1.6)
+	get_tree().reload_current_scene()
+	await _wait(0.6)
+	var arena2 := await _wait_scene("res://scenes/combat/boss_test.tscn", 10.0)
+	var boss2: Node = arena2.get("boss") if arena2 else null
+	await _wait(0.8)
+	var bd: Node = arena2.get("_backdrop") if arena2 else null
+	var pl2: Node = arena2.get("players")[0] if arena2 else null
+	_check("reintento: sin oscuridad, sin agua, sin señuelos, fondo normal, velocidad normal",
+		boss2 != null and not bool(boss2.get("dark")) and float(boss2.get("water_level")) == 0.0
+		and get_tree().get_nodes_in_group("phishing_lure").is_empty()
+		and bd != null and float(bd.get("_mix")) == 0.0 and is_equal_approx(float(pl2.get("water_mult")), 1.0)
+		and int(boss2.get("phase")) == 1 and is_equal_approx(float(boss2.get("body").get("scale_mult")), 1.0))
 	# --- muerte: emite defeated (sin la pantalla de victoria, que guardaría la partida)
+	_god(arena2)
+	await _wait_state(boss2, ["hidden", "idle"], 6.0)
+	boss2.set("water_level", 1.0)
+	await _wait(0.2)
 	var won := [false]
-	arena.call("_lock_player", true)
-	boss.disconnect("defeated", Callable(arena, "_on_victory"))
-	boss.connect("defeated", func() -> void: won[0] = true)
-	boss.set("state", "idle")
-	boss.call("take_hit", int(boss.get("hp")) + 5, boss.global_position)
-	_check("vida a 0 -> defeated", won[0] and str(boss.get("state")) == "dead" and int(boss.get("hp")) == 0)
-	_check("al morir el jugador recupera su velocidad", is_equal_approx(float(pl.get("water_mult")), 1.0))
+	arena2.call("_lock_player", true)
+	boss2.disconnect("defeated", Callable(arena2, "_on_victory"))
+	boss2.connect("defeated", func() -> void: won[0] = true)
+	boss2.call("_interrupt")
+	boss2.set("emerged", true)
+	boss2.set("state", "idle")
+	boss2.call("take_hit", int(boss2.get("hp")) + 5, (boss2 as Node2D).global_position)
+	_check("vida a 0 -> defeated", won[0] and str(boss2.get("state")) == "dead" and int(boss2.get("hp")) == 0)
+	_check("al morir el jugador recupera su velocidad", is_equal_approx(float(pl2.get("water_mult")), 1.0))
 	await _coop_water()
 	_finish()
 
@@ -398,4 +423,39 @@ func _aquariums(arena: Node, boss: Node) -> void:
 		await _wait(left)
 	_check("a los 12 s la pecera vuelve a estar cargada", float(aq.get("charge")) >= 1.0)
 	await _wait_state(boss, ["idle", "hidden"], 6.0)
+	boss.set("_cd", 99.0)
+
+
+## Fase 3 (Task 6): ballena inflada a 2x, sala a oscuras con el fondo _caos; cada ataque se revela antes de pegar;
+## la luz de una pecera despeja la oscuridad.
+func _phase3(arena: Node, boss: Node) -> void:
+	var bd: Node = arena.get("_backdrop")
+	_check("fase 3: oscuro (dark)", bool(boss.get("dark")))
+	_check("fase 3: inflado x2", is_equal_approx(float(boss.get("body").get("scale_mult")), 2.0))
+	_check("fase 3: fondo _caos", bd != null and bd.get("_b") != null and float(bd.get("_mix")) >= 0.99)
+	var dk: Node = boss.get("darkness")
+	_check("fase 3: capa de oscuridad debajo de los HUD", dk != null and dk is CanvasLayer and (dk as CanvasLayer).layer < 5 and float(dk.get("alpha")) > 0.5)
+	var pl: Node2D = arena.get("players")[0]
+	var pool: Dictionary = boss.get("POOL")
+	for a in pool[3]:
+		var bx: float = (boss as Node2D).global_position.x
+		pl.global_position = Vector2(clampf(bx + (-300.0 if bx > 0.0 else 300.0), -440.0, 440.0), 230.0)
+		await _wait_state(boss, ["idle"], 5.0)
+		boss.set("_cd", 99.0)
+		var t0 := Time.get_ticks_msec()
+		boss.call("start_attack", str(a))
+		var back := await _wait_state(boss, ["idle"], 7.0)
+		var rv := int(dk.get("last_reveal_ms"))
+		var hit := int(boss.get("_last_strike_ms"))
+		_check("fase 3: %s se revela en la oscuridad antes de pegar (y vuelve a idle)" % a, back and rv >= t0 and hit >= rv)
+		boss.set("_cd", 99.0)
+	# la luz de una pecera despeja la oscuridad
+	var aq: Node = (boss.get("aquariums") as Array)[0]
+	aq.set("charge", 1.0)
+	aq.call("take_hit", 1, pl.global_position)
+	await _wait(0.6)
+	_check("fase 3: con la pecera encendida la oscuridad se despeja", float(dk.get("alpha")) < 0.1)
+	await _wait(4.2)
+	_check("fase 3: al apagarse la luz vuelve la oscuridad", float(dk.get("alpha")) > 0.5)
+	await _wait_state(boss, ["idle"], 5.0)
 	boss.set("_cd", 99.0)

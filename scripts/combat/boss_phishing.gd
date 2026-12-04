@@ -42,15 +42,22 @@ const CENTER := Vector2(0, -95)
 const POOL := {
 	1: ["peek_bite", "bubbles", "cast", "lure"],
 	2: ["bite", "spear", "ram", "bubbles", "cast", "lure"],
-	3: ["bite", "spear", "ram", "bubbles"],
+	3: ["whale_inhale", "swallow_line", "wave", "fake_help", "bubbles"],
 }
 const NAMES := {
 	"bite": "MORDIDA", "peek_bite": "MORDIDA", "bubbles": "BURBUJAS", "cast": "LATIGAZO",
 	"spear": "SPEAR PHISHING", "ram": "EMBESTIDA", "lure": "¡PREMIO GRATIS!",
+	"whale_inhale": "¡INHALA!", "swallow_line": "¡TE TRAGO!", "wave": "¡OLA!", "fake_help": "AYUDA (?)",
 }
 ## Pose del sprite al soltar cada ataque (boss_phishing_<pose>) y al prepararlo.
 const ATK_POSE := {"bite": "bite_0", "peek_bite": "bite_0", "bubbles": "spit_0", "cast": "cast_0", "spear": "snap_0", "ram": "ram_0", "lure": "lure_0"}
 const WIND_POSE := {"spear": "spear_0", "cast": "lure_0"}
+## Inflado (fase 3): poses de whale8 (se dibujan a 2x).
+const WHALE_POSE := {
+	"whale_inhale": "whale_inhale_0", "swallow_line": "whale_gulp_0", "wave": "whale_tail_0",
+	"fake_help": "whale_spit_0", "bubbles": "whale_spit_0", "bite": "whale_gulp_0", "spear": "whale_spit_0",
+	"ram": "whale_swim_0", "cast": "whale_inhale_0", "lure": "whale_spit_0",
+}
 const BITE_DMG := 2
 const BITE_REACH := 78.0
 
@@ -105,6 +112,9 @@ var _hinted := false          ## Sudo ya dio la pista del primer señuelo
 var lit: bool = false
 var _lit_left := 0.0
 var _light: Fx.RoomLight
+## Fase 3: capa de oscuridad (Fx.Darkness) y cuándo pegó el último ataque (las pruebas comparan con el aviso).
+var darkness: Fx.Darkness
+var _last_strike_ms := -1
 
 var _tok := 0
 var _cd := 1.0
@@ -192,8 +202,8 @@ func _physics_process(delta: float) -> void:
 	if _dashing:
 		for v in _victims():
 			_victim = v
-			var at := global_position + Vector2(0, -60) if _dash_core else _mouth()
-			if _player_body().distance_to(at) < BITE_REACH + (14.0 if _dash_core else 0.0) and CoopBoss.once(self, "dash%d" % _tok, v):
+			var at := global_position + Vector2(0, -60) * body.scale_mult if _dash_core else _mouth()
+			if _player_body().distance_to(at) < BITE_REACH * body.scale_mult + (14.0 if _dash_core else 0.0) and CoopBoss.once(self, "dash%d" % _tok, v):
 				hurt_player(_dash_dmg, at, false)
 		_victim = null
 	if is_instance_valid(_water):
@@ -259,8 +269,9 @@ func _ai_move(_delta: float) -> void:
 
 
 func _clamp_inside() -> void:
-	global_position.x = clampf(global_position.x, arena_rect.position.x + 90.0, arena_rect.end.x - 90.0)
-	global_position.y = clampf(global_position.y, arena_rect.position.y + 210.0, arena_rect.end.y - 30.0)
+	var k := body.scale_mult
+	global_position.x = clampf(global_position.x, arena_rect.position.x + 90.0 * k, arena_rect.end.x - 90.0 * k)
+	global_position.y = clampf(global_position.y, arena_rect.position.y + 210.0 + 150.0 * (k - 1.0), arena_rect.end.y - 30.0)
 
 
 func _choose_attack() -> void:
@@ -285,6 +296,9 @@ func start_attack(pick: String) -> void:
 	body.mood = 1
 	body.atk_pose = str(ATK_POSE.get(pick, "bite_0"))
 	body.wind_pose = str(WIND_POSE.get(pick, "wind_0"))
+	if body.scale_mult > 1.0:
+		body.atk_pose = str(WHALE_POSE.get(pick, "whale_idle_0"))
+		body.wind_pose = "whale_full_0"
 	body.windup(0.3)
 	_say(str(NAMES.get(pick, pick.to_upper())), accent(), 1.0)
 	call("_atk_" + pick, _tok)
@@ -432,6 +446,10 @@ func _spawn_props() -> void:
 			get_parent().add_child(aq)
 			aq.global_position = Vector2(x, arena_rect.position.y + 190.0)
 			aquariums.append(aq)
+	if not is_instance_valid(darkness):
+		darkness = Fx.Darkness.new()
+		darkness.boss = self
+		get_parent().add_child(darkness)
 	if not is_instance_valid(_light):
 		_light = Fx.RoomLight.new()
 		_light.arena = arena_rect
@@ -557,9 +575,11 @@ func _atk_peek_bite(tok: int) -> void:
 func _atk_bubbles(tok: int) -> void:
 	if not await _emerge(tok):
 		return
+	_reveal(_mouth(), 140.0, 1.0)
 	body.windup(0.4)
 	if not await _wait(0.4, tok):
 		return
+	_strike()
 	for volley in 3:
 		body.act(0.3)
 		var from := _mouth()
@@ -854,6 +874,197 @@ func _pull_hooked(delta: float) -> void:
 			pn.global_position += d.normalized() * minf(HOOK_PULL * delta, d.length() - 70.0)
 
 
+# --- Fase 3: WHALING --------------------------------------------------------------------
+
+## Luz del señuelo del pez (la oscuridad siempre la deja ver).
+func lure_point() -> Vector2:
+	return global_position + body.lure_pos
+
+
+## A oscuras: deja ver un aviso antes de que pegue.
+func _reveal(pos: Vector2, r: float, t: float) -> void:
+	if is_instance_valid(darkness):
+		darkness.reveal(pos, r, t)
+
+
+## El ataque empieza a hacer daño (las pruebas comprueban que el aviso se vio antes).
+func _strike() -> void:
+	_last_strike_ms = Time.get_ticks_msec()
+
+
+## 2 -> 3: se infla (morph_inf1_0, morph_inf2_0), ruge (morph_roar_0) ya a 2x y apaga la luz (morph_dark_0).
+func _inflate(tok: int) -> bool:
+	body.lure_glow = 0.0
+	body.pose = "morph_inf1_0"
+	_tw(body, "scale_mult", 1.3, 0.3)
+	if not await _wait(0.45, tok):
+		return false
+	body.pose = "morph_inf2_0"
+	_tw(body, "scale_mult", 1.6, 0.3)
+	_shake(4.0, 0.2)
+	if not await _wait(0.45, tok):
+		return false
+	body.pose = "morph_roar_0"
+	_tw(body, "scale_mult", 2.0, 0.25)
+	var a := get_parent()
+	if a and a.has_method("boss_roar"):
+		a.call("boss_roar")
+	Epic.ring(a, lock_point(), ACCENT, 420.0, 0.6, 12.0)
+	_shake(12.0, 0.6)
+	if not await _wait(0.8, tok):
+		return false
+	# se apagan las luces del lab
+	body.pose = "morph_dark_0"
+	body.scale_mult = 2.0
+	dark = true
+	_say("WHALING", ACCENT, 1.4)
+	_clamp_inside()
+	if not await _wait(0.7, tok):
+		return false
+	body.pose = ""
+	return true
+
+
+## INHALA: aspira (succión hacia la boca 90 px/s durante 1.5 s); quien termine pegado a la boca recibe una mordida.
+func _atk_whale_inhale(tok: int) -> void:
+	var mouth := _mouth()
+	var s := Fx.Suction.new()
+	s.mouth = mouth
+	s.life = 1.9
+	get_parent().add_child(s)
+	_reveal(mouth, 170.0, 2.2)
+	body.windup(0.4)
+	if not await _wait(0.4, tok):
+		return
+	_strike()
+	body.act(1.5)
+	var t := 0.0
+	while t < 1.5:
+		for v in _victims():
+			if hooked.has(v):
+				continue
+			var d := mouth - (v as Node2D).global_position
+			if d.length() > 40.0:
+				(v as Node2D).global_position += d.normalized() * minf(90.0 * 0.05, d.length() - 40.0)
+		if not await _wait(0.05, tok):
+			return
+		t += 0.05
+	for v in _victims():
+		_victim = v
+		if _player_body().distance_to(mouth) < 110.0:
+			hurt_player(2, mouth, true)
+	_victim = null
+	_end_attack(tok)
+
+
+## TE TRAGO: carril ancho marcado en el piso y se lanza por él con la boca abierta.
+func _atk_swallow_line(tok: int) -> void:
+	var dir := (_player_feet() - global_position).normalized() if _player_ok() else Vector2(body.face, 0)
+	if dir == Vector2.ZERO:
+		dir = Vector2(body.face, 0)
+	if absf(dir.x) > 0.05:
+		body.face = signf(dir.x)
+	var dest := _clamp_arena(global_position + dir * 560.0, 180.0)
+	var lane := Fx.Lane.new()
+	lane.dir = (dest - global_position).normalized() if dest.distance_to(global_position) > 1.0 else dir
+	lane.length = maxf(160.0, dest.distance_to(global_position) + 120.0)
+	lane.width = 190.0
+	lane.life = 0.9
+	get_parent().add_child(lane)
+	lane.global_position = global_position + Vector2(0, -20)
+	_reveal(global_position + lane.dir * lane.length * 0.5, 140.0, 1.2)
+	body.windup(0.9)
+	if not await _wait(0.9, tok):
+		return
+	_strike()
+	body.act(0.6)
+	_dashing = true
+	_dash_core = true
+	_dash_dmg = 3
+	var tw := _tw(self, "global_position", dest, 0.45)
+	tw.finished.connect(func() -> void: _dashing = false)
+	if not await _wait(0.7, tok):
+		return
+	_dashing = false
+	_shake(8.0, 0.3)
+	_end_attack(tok)
+
+
+## OLA: coletazo (gira y golpea el piso) y una ola barre la mitad de la sala donde está el jugador.
+func _atk_wave(tok: int) -> void:
+	var left_half := (_player_feet().x if _player_ok() else 0.0) < arena_rect.get_center().x
+	var top := arena_rect.position.y + 150.0
+	var rect := Rect2(arena_rect.position.x if left_half else arena_rect.get_center().x, top,
+		arena_rect.size.x * 0.5, arena_rect.end.y - top)
+	var w := Fx.Wave.new()
+	w.boss = self
+	w.player = player
+	w.rect = rect
+	w.from_left = not left_half     ## sale del lado del centro (donde golpea la cola) hacia la pared
+	w.warn = 0.9
+	w.sweep = 0.8
+	get_parent().add_child(w)
+	_reveal(rect.get_center(), 220.0, 1.2)
+	# coletazo: gira hacia atrás, se tensa y golpea (el cuadro whale_tail_0 solo no alcanza)
+	body.windup(0.9)
+	_tw(body, "lean", -1.6 * body.face, 0.7)
+	if not await _wait(0.85, tok):
+		return
+	_strike()
+	body.act(0.5)
+	_tw(body, "lean", 1.2 * body.face, 0.12)
+	_tw(body, "reach", Vector2(0, 26), 0.1)
+	_shake(12.0, 0.4)
+	for i in 3:
+		var sp := Fx.Debris.new()
+		sp.tex_name = "p_splash"
+		sp.size = 90.0 + 30.0 * i
+		sp.gravity = 0.0
+		sp.grow = 0.8
+		sp.life = 0.6
+		get_parent().add_child(sp)
+		sp.global_position = Vector2(rect.end.x if not left_half else rect.position.x + rect.size.x, global_position.y) + Vector2(randf_range(-40, 40), randf_range(-20, 20))
+	if not await _wait(0.3, tok):
+		return
+	_tw(body, "lean", 0.0, 0.3)
+	_tw(body, "reach", Vector2.ZERO, 0.3)
+	if not await _wait(0.8, tok):
+		return
+	_end_attack(tok)
+
+
+## AYUDA FALSA: escupe un señuelo que imita el aviso de la ayuda de Sudo, junto a la esquina del HUD del jugador.
+func _atk_fake_help(tok: int) -> void:
+	var ct := get_viewport().get_canvas_transform()
+	var spot := _clamp_arena(ct.affine_inverse() * Vector2(200.0, 560.0), 70.0)
+	_reveal(spot, 90.0, 1.6)
+	_reveal(_mouth(), 120.0, 1.0)
+	body.windup(0.5)
+	if not await _wait(0.5, tok):
+		return
+	_strike()
+	body.act(0.4)
+	var to := (spot - _mouth()).normalized()
+	_tw(body, "reach", to * 30.0, 0.1)
+	_shake(5.0, 0.2)
+	for i in 4:
+		var b := Fx.Debris.new()
+		b.tex_name = "p_bubble"
+		b.size = randf_range(16.0, 28.0)
+		b.vel = to.rotated(randf_range(-0.4, 0.4)) * randf_range(200.0, 360.0)
+		b.gravity = 0.0
+		b.life = 0.5
+		get_parent().add_child(b)
+		b.global_position = _mouth()
+	_make_lure("help", true, spot)
+	if not await _wait(0.3, tok):
+		return
+	_tw(body, "reach", Vector2.ZERO, 0.25)
+	if not await _wait(0.5, tok):
+		return
+	_end_attack(tok)
+
+
 # --- Peceras: luz y encandilado ---------------------------------------------------------
 
 ## La sala se ilumina `t` s: los señuelos falsos se deshacen (también el que pisa un jugador, sin
@@ -964,6 +1175,9 @@ func _enter_phase(n: int) -> void:
 	_say(phase_title(n - 1), ACCENT, 1.4)
 	if n == 2:
 		if not await _break_tank(tok):
+			return
+	elif n == 3:
+		if not await _inflate(tok):
 			return
 	else:
 		body.mood = 2
@@ -1148,6 +1362,7 @@ func _die() -> void:
 	body.squeeze = 1.0
 	body.lure_glow = 0.0
 	remove_from_group("enemies")
+	dark = false          ## vuelven las luces
 	_release_hooks()
 	_clear_world()
 	_apply_water()
