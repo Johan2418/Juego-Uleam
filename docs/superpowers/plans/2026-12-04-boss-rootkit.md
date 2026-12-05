@@ -48,14 +48,15 @@
   - `base8` → `sprout_idle_0, sprout_idle_1, sprout_rise_0, sprout_sink_0, sprout_peek_0, sprout_hurt_0, sprout_dazed_0, sprout_wilt_0`
   - `core8` → `core_idle_0, core_idle_1, core_exposed_0, core_dazed_0, core_hurt_0, core_burrow_0, core_flee_0, core_flee_1`
   - `atk8` → `wind_0, whip_0, lash_0, seed_0, spore_0, root_0, slam_0, drain_0`
-  - `morph8` → `grow_0, bloom_0, burst_0, root_rise_0, root_roar_0, root_idle_0, wither_0, uprooted_0`
+  - `morph8` (as generated: growth, bloom, wither, uprooted) → `grow_0, grow_1, bloom_0, bloom_1, bloom_big_0, wither_0, wither_1, uprooted_0`
+  - `root8` (extra sheet, phase-3 ROOT form, drawn about 2x the sprout) → `root_idle_0, root_idle_1, root_burst_0, root_roar_0, root_slam_0, root_drain_0, root_hurt_0, root_dazed_0`
   - Items: `beds8` → `bed_lettuce, bed_tomato, bed_lettuce_inf, bed_tomato_inf, turret_tomato, spore_lettuce, bed_clean_fx, bed_dead`; `proj8` → `p_seed, p_tomato, p_spore, p_glass, p_sap, p_water, p_splash, p_root_tip`; `props8` → `tank_full, tank_empty, hose, crack, root_glow, main_root, root_grip, roots_close`.
   - Arenas resized to 1672×941 (nearest). Portraits cut 3×1.
 
-- [ ] **Step 1:** `verify()` asserts all 32 poses, 24 items, 3 portraits, 3 arenas exist, arenas are 1672×941, cut PNG corners have alpha 0; exits non-zero listing missing files.
-- [ ] **Step 2:** `python tools/slice_rootkit_sheets.py --verify-only` → FAIL, 62 missing.
+- [ ] **Step 1:** `verify()` asserts all 40 poses, 24 items, 3 portraits, 3 arenas exist, arenas are 1672×941, cut PNG corners have alpha 0; exits non-zero listing missing files.
+- [ ] **Step 2:** `python tools/slice_rootkit_sheets.py --verify-only` → FAIL, 70 missing.
 - [ ] **Step 3:** Implement with `POSE_SHEETS`, `ITEM_SHEETS`, `PORTRAITS`, `ARENAS` tables.
-- [ ] **Step 4:** Run it → `verify: 62/62 ok`; contact sheet `Claude outputs/rootkit_cortes.png`, look at it.
+- [ ] **Step 4:** Run it → `verify: 70/70 ok`; contact sheet `Claude outputs/rootkit_cortes.png`, look at it.
 - [ ] **Step 5:** Commit → `feat(rootkit): slice boss sheets into game assets`.
 
 ### Task 2: Register the boss and fight a skeleton
@@ -111,7 +112,7 @@
 **Files:** Modify `boss_rootkit.gd`, `boss_rootkit_fx.gd`, `ztest/rootkit_test.gd`.
 
 **Interfaces:**
-- 1→2 transition: `grow_0` → `bloom_0` + phase rain.
+- 1→2 transition: `grow_0` → `grow_1` → `bloom_0` → `bloom_1` + phase rain; phase-2 idle uses `bloom_big_0` with code sway.
 - Boss: `infect(bed_index)`; up to 2 infected beds at once in phase 2. Infected tomato → `turret_tomato`, fires `p_tomato` at the nearest player every 2.2 s. Infected lettuce → `spore_lettuce`, leaves a `p_spore` zone (players' `speed_mult` × 0.8 while inside, its own multiplier like `water_mult`).
 - Beds clean by water (Task 4) or by hits (`hp := 6`).
 - New attack `_atk_root_sweep`: roots cross the central path (warning lane, then a sweep that a roll avoids).
@@ -125,7 +126,7 @@
 **Files:** Modify `boss_rootkit.gd`, `boss_rootkit_fx.gd`, `ztest/rootkit_test.gd`.
 
 **Interfaces:**
-- 2→3 transition: `burst_0` → `root_rise_0` → `root_roar_0`, backdrop swaps to `arena_rootkit_caos`, idle pose `root_idle_0`.
+- 2→3 transition: `root_burst_0` (gravel flying) → `root_roar_0`, backdrop swaps to `arena_rootkit_caos`, idle `root_idle_0/1`; attacks use `root_slam_0` and `root_drain_0`, hurt `root_hurt_0`, dazed `root_dazed_0`.
 - Up to 4 infected beds. Attacks: `_atk_root_line` (giant roots erupt along a telegraphed line), `_atk_glass_rain` (`p_glass` falls on shadows), `_atk_drain` (the boss heals 2 HP per infected bed per second for 3 s; cleaning a bed during it interrupts it).
 - The core shows more often (exposed after every second attack) but is shielded while 3+ beds are infected (hits on it bounce).
 
@@ -140,7 +141,7 @@
 **Interfaces:**
 - Produces: `class SoilSection` (fx, full-screen world layer like PHISHING's `WhaleInterior`, backdrop `arena_rootkit_corte.png`, loaded in `_ready`): a top-down tunnel course; the core (`core_flee_0/1`) runs ahead toward `main_root`; obstacles `roots_close` (timed gates) and `p_sap` pools (1 damage, clamped at 1 HP). `restart_chase()`.
 - `class TugOfWar` (fx): `bar: float` (−1 boss … +1 player, starts 0), rhythm QTE beats via `Epic.qte(arena, "timing", "attack", "¡ARRÁNCALO!", ...)`; hit = +0.18, miss = −0.12, boss pull −0.05/s. Reaching −1 → player knocked back, bar to 0, restart (Review Focus 4). Reaching +1 → win. Co-op: both players' hits add.
-- Trigger: in phase 3 a lethal hit sets `hp = 1`, `state = "final"`, the boss sinks, camera drops into `SoilSection`. Chase end → `TugOfWar` → win: camera rises, the whole plant `uprooted_0` drawn large leaves the ground, `wither_0`, leaves burst → system line `"Integridad del sistema restaurada."` → `final_victory = true` → `music_final("win")` → `_die()`.
+- Trigger: in phase 3 a lethal hit sets `hp = 1`, `state = "final"`, the boss sinks, camera drops into `SoilSection`. Chase end → `TugOfWar` → win: camera rises, the whole plant `uprooted_0` drawn large leaves the ground, then `wither_0` → `wither_1`, leaves burst → system line `"Integridad del sistema restaurada."` → `final_victory = true` → `music_final("win")` → `_die()`.
 - `call_sudo` blocked during `final` (reuse the guard PHISHING added in `sudo_help.gd`; add `"rootkit"` if it is boss-specific).
 
 - [ ] **Step 1:** Bot checks: lethal hit in phase 3 → `hp == 1`, `state == "final"`, `SoilSection` exists; the player's HP never drops below 1 in the chase; the core escaping calls `restart_chase()`; with `EpicAuto.v = -1` the tug bar reaches −1 and restarts at 0 without HP loss below 1; with `EpicAuto.v = 1` the boss emits `defeated` and `final_victory == true`; no `SudoAlly` node exists at any point; Esc during the chase returns cleanly and the next attempt starts at phase 1 (Review Focus 5).
