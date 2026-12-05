@@ -6,15 +6,18 @@ extends CharacterBody2D
 ## Diseño: docs/superpowers/specs/2026-12-04-boss-rootkit-design.md
 ##
 ## Fases: 1 USER (brote, núcleo escondido) · 2 ADMIN (florece e infecta los cultivos) ·
-##        3 ROOT (la planta entera toma el invernadero). Núcleo, manguera, tanque, canteros y el final
-##        bajo tierra llegan en las tareas siguientes; esto es el esqueleto: el brote se mece, da
-##        latigazos, recibe daño (25 % en el brote), cambia de fase y muere.
+##        3 ROOT (la planta entera toma el invernadero).
+## Fase 1 (Task 3): el NÚCLEO viaja bajo tierra entre los 6 canteros pintados del fondo; el brote sale en el
+## cantero del núcleo, ataca (latigazo, semillas, emboscada) y se hunde. Bajo tierra solo se ve la pista:
+## grietas que tiemblan sobre el camino y el cantero que "respira". El brote recibe el 25 % del daño; el
+## núcleo expuesto (al final del latigazo y la emboscada; el agua llega en la Task 4), el 100 %.
 ## Sin class_name: cargar con preload.
 
 const GameFeel := preload("res://scripts/combat/game_feel.gd")
 const CoopBoss := preload("res://scripts/combat/coop_boss.gd")
 const BossFx := preload("res://scripts/combat/boss_fx.gd")
 const Fx := preload("res://scripts/combat/boss_rootkit_fx.gd")
+const Dialogue := preload("res://scripts/story/dialogue.gd")
 
 signal hp_changed(hp: int, max_hp: int)
 signal phase_changed(phase: int, title: String)
@@ -33,11 +36,25 @@ const PAUSE := [1.3, 1.1, 0.9]
 const POISE := [10, 13, 16]
 const CENTER := Vector2(0, -80)
 
-const NAMES := {"whip": "LATIGAZO"}
-## Pose del sprite al soltar cada ataque (boss_rootkit_<pose>).
-const ATK_POSE := {"whip": "whip_0"}
-const WIND_POSE := {"whip": "wind_0"}
+## Ataques de cada fase (las fases 2 y 3 suman los suyos en las tareas 5 y 6).
+const POOL := {
+	1: ["whip", "seeds", "ambush"],
+	2: ["whip", "seeds", "ambush"],
+	3: ["whip", "seeds", "ambush"],
+}
+const NAMES := {"whip": "LATIGAZO", "seeds": "SEMILLAS", "ambush": "¡DE ABAJO!"}
+## Pose del sprite al soltar cada ataque (boss_rootkit_<pose>) y al prepararlo.
+## (atk8: lash_0 = semillas cargando con la flor cerrada, spore_0 = sale de golpe; ver slice_rootkit_sheets.py)
+const ATK_POSE := {"whip": "whip_0", "seeds": "seed_0", "ambush": "spore_0"}
+const WIND_POSE := {"whip": "wind_0", "seeds": "lash_0", "ambush": "sprout_sink_0"}
 const WHIP_DMG := 2
+const SEED_DMG := 1
+const AMBUSH_DMG := 2
+## Segundos entre mudanzas del núcleo (mientras el brote está afuera).
+const MOVE_EVERY := [4.0, 7.0]
+## Al final del latigazo y la emboscada el núcleo queda afuera este tiempo (Review Focus 1).
+const EXPOSE_AFTER := 1.5
+const HINT := "Lo que ves no es todo: riega la tierra para ver qué hay debajo."
 ## Alcance del latigazo: hacia donde mira, hasta WHIP_REACH px y WHIP_BAND px arriba/abajo.
 const WHIP_REACH := 230.0
 const WHIP_BAND := 60.0
@@ -50,8 +67,10 @@ var arena_rect: Rect2 = Rect2(-520, -330, 1040, 660)
 var player: CharacterBody2D
 var body: Fx.Body
 ## Núcleo bajo tierra, canteros, tanque de agua y manguera (llegan en las tareas 3–5).
-var core: Node2D = null
+var core: Fx.Core = null
 var beds: Array = []
+## Cantero bajo el que está el núcleo (y donde sale el brote).
+var core_bed: int = 0
 var tank: Node2D = null
 var hose: Node2D = null
 var final_victory: bool = false
@@ -67,6 +86,9 @@ var _tweens: Array[Tween] = []
 var _bubble: Fx.Bubble
 var _victim: Node2D = null
 var _hurt_shape: CollisionShape2D
+var _body_shape: CollisionShape2D
+var _move_t := 5.0
+var _hinted := false          ## ya salió la línea del sistema de la primera vez bajo tierra
 
 
 func _ready() -> void:
@@ -76,12 +98,12 @@ func _ready() -> void:
 	collision_layer = 3
 	collision_mask = 1
 	motion_mode = CharacterBody2D.MOTION_MODE_FLOATING
-	var shape := CollisionShape2D.new()
+	_body_shape = CollisionShape2D.new()
 	var r := RectangleShape2D.new()
 	r.size = Vector2(60, 16)
-	shape.shape = r
-	shape.position = Vector2(0, -8)
-	add_child(shape)
+	_body_shape.shape = r
+	_body_shape.position = Vector2(0, -8)
+	add_child(_body_shape)
 	var hurt := Area2D.new()
 	hurt.name = "Hurtbox"
 	hurt.collision_layer = 2
@@ -99,7 +121,30 @@ func _ready() -> void:
 	add_child(body)
 	_bubble = Fx.Bubble.new()
 	add_child(_bubble)
+	_spawn_props.call_deferred()
 
+
+## Canteros (sobre los pintados del fondo) y núcleo; el brote empieza en su cantero.
+func _spawn_props() -> void:
+	var parent := get_parent()
+	if parent == null:
+		return
+	if beds.is_empty():
+		for i in Fx.BED_PX.size():
+			var b := Fx.Bed.new()
+			b.setup(i, arena_rect)
+			parent.add_child(b)
+			beds.append(b)
+	if not is_instance_valid(core):
+		core = Fx.Core.new()
+		core.beds = beds
+		parent.add_child(core)
+		core.arrived.connect(_on_core_arrived)
+		core.exposed_changed.connect(_on_core_exposed)
+	core_bed = 1
+	core.bed = core_bed
+	global_position = beds[core_bed].spot(0.5)
+	core.pos = global_position
 
 func set_player(p: CharacterBody2D) -> void:
 	player = p
@@ -132,8 +177,17 @@ func _physics_process(delta: float) -> void:
 		if absf(dx) > 12.0 and state != "attack":
 			body.face = signf(dx)
 	velocity = Vector2.ZERO
+	if state in ["idle", "attack", "exposed"]:
+		_move_t -= delta
+	if state == "burrowed" and is_instance_valid(core) and core.moving:
+		global_position = core.pos
 	match state:
 		"idle":
+			if body.pose != "":
+				return
+			if _move_t <= 0.0:
+				move_core()
+				return
 			_cd -= delta
 			if _cd <= 0.0:
 				_choose_attack()
@@ -141,7 +195,8 @@ func _physics_process(delta: float) -> void:
 
 func _choose_attack() -> void:
 	CoopBoss.retarget(self)
-	var pick := "whip"
+	var pool: Array = POOL.get(phase, POOL[1]).filter(func(a: String) -> bool: return a != _last)
+	var pick := str(pool[randi() % pool.size()])
 	_last = pick
 	start_attack(pick)
 
@@ -167,6 +222,117 @@ func _end_attack(tok: int) -> void:
 	body.mood = 0
 	body.recover(0.4)
 	_cd = PAUSE[phase - 1]
+
+
+# --- Núcleo bajo tierra -------------------------------------------------------------
+
+## El brote se hunde y el núcleo se muda a otro cantero (después vuelve a salir allí).
+func move_core(to_bed: int = -1) -> void:
+	if not is_instance_valid(core):
+		return
+	_tok += 1
+	var tok := _tok
+	if to_bed < 0:
+		var opts: Array = range(beds.size()).filter(func(i: int) -> bool: return i != core_bed)
+		to_bed = int(opts[randi() % opts.size()])
+	await _sink(tok)
+	if tok != _tok:
+		return
+	core_bed = to_bed
+	core.burrow_to(to_bed)
+	if not _hinted:
+		_hinted = true
+		_system_hint()
+
+
+## Se hunde en el suelo (pose sprout_sink_0) y queda bajo tierra.
+func _sink(tok: int) -> void:
+	state = "burrowed"
+	body.mood = 0
+	body.pose = "sprout_sink_0"
+	await get_tree().create_timer(0.35).timeout
+	if tok != _tok:
+		return
+	_set_buried(true)
+
+
+func _set_buried(on: bool) -> void:
+	body.visible = not on
+	_body_shape.set_deferred("disabled", on)
+	if on:
+		body.pose = ""
+
+
+## El núcleo llegó a su cantero: el brote asoma, sale a medias y queda entero.
+func _on_core_arrived() -> void:
+	if state != "burrowed":
+		return
+	_tok += 1
+	var tok := _tok
+	global_position = core.pos
+	_surface(tok)
+
+
+func _surface(tok: int) -> void:
+	_set_buried(false)
+	state = "idle"
+	_cd = maxf(_cd, 1.2)
+	body.pose = "sprout_peek_0"
+	if not await _wait(0.35, tok):
+		return
+	body.pose = "sprout_rise_0"
+	if not await _wait(0.3, tok):
+		return
+	body.pose = ""
+	_move_t = randf_range(MOVE_EVERY[0], MOVE_EVERY[1])
+	_cd = maxf(_cd, PAUSE[phase - 1])
+
+
+## El núcleo sale a la superficie (vulnerable): el brote se esconde mientras tanto.
+func _on_core_exposed(on: bool) -> void:
+	if state in ["dead", "final", "paused", "transition"]:
+		return
+	if on:
+		_tok += 1
+		state = "exposed"
+		body.mood = 0
+		global_position = core.pos
+		_set_buried(true)
+		_body_shape.set_deferred("disabled", false)
+		_say("¡NÚCLEO EXPUESTO!", Color(0.6, 1.0, 1.0), 1.0)
+	elif state == "exposed":
+		# vuelve a esconderse: si quedó fuera de un cantero (emboscada), se va al más cercano
+		var near := _nearest_bed(core.pos)
+		if (beds[near].rect as Rect2).grow(10.0).has_point(core.pos):
+			_tok += 1
+			_surface(_tok)
+		else:
+			state = "burrowed"
+			_set_buried(true)
+			core_bed = near
+			core.burrow_to(near)
+
+
+func _nearest_bed(p: Vector2) -> int:
+	var best := 0
+	var bd := INF
+	for i in beds.size():
+		var d: float = (beds[i].rect as Rect2).get_center().distance_to(p)
+		if d < bd:
+			bd = d
+			best = i
+	return best
+
+
+## Línea del sistema de la primera vez bajo tierra (se salta con ataque o se cierra sola).
+func _system_hint() -> void:
+	var a := get_parent()
+	if a == null:
+		return
+	var d := Dialogue.say(a, [["SISTEMA", HINT, "neutral"]])
+	get_tree().create_timer(4.0).timeout.connect(func() -> void:
+		if is_instance_valid(d) and d.has_method("_next"):
+			d.call("_next"))
 
 
 # --- Utilidades -----------------------------------------------------------------
@@ -219,6 +385,11 @@ func _interrupt() -> void:
 	velocity = Vector2.ZERO
 	body.pose = ""
 	visible = true
+	if is_instance_valid(core):
+		core.stop()
+		core.hide_now()
+	if _body_shape:
+		_set_buried(false)
 
 
 func hurt_player(amount: int, from: Vector2, unblockable := false) -> void:
@@ -256,16 +427,92 @@ func _atk_whip(tok: int) -> void:
 	if not await _wait(0.5, tok):
 		return
 	_end_attack(tok)
+	_expose_after(tok)
+
+
+## Al terminar el ataque el núcleo queda afuera un rato (también se puede ganar sin regar).
+func _expose_after(tok: int) -> void:
+	if tok != _tok or not is_instance_valid(core) or state != "idle":
+		return
+	core.pos = global_position
+	core.face = body.face
+	core.expose(EXPOSE_AFTER)
+
+
+## SEMILLAS: cierra la flor, la abre y dispara un abanico de semillas hacia el jugador.
+func _atk_seeds(tok: int) -> void:
+	body.windup(0.6)
+	if not await _wait(0.6, tok):
+		return
+	body.act(0.5)
+	var mouth := global_position + Vector2(body.face * 40.0, -120.0) * body.draw_scale()
+	var aim := ((_player_feet() + Vector2(0, -30)) - mouth).angle() if _player_ok() else (PI if body.face < 0.0 else 0.0)
+	var n := 3 + phase
+	for i in n:
+		var sd := Fx.Proj.new()
+		sd.boss = self
+		sd.player = player
+		sd.tex_name = "p_seed"
+		sd.size = 32.0
+		sd.r = 12.0
+		sd.dmg = SEED_DMG
+		sd.life = 3.0
+		sd.vel = Vector2.from_angle(aim + (i - (n - 1) * 0.5) * 0.22) * (250.0 + 20.0 * phase)
+		get_parent().add_child(sd)
+		sd.global_position = mouth
+	if not await _wait(0.7, tok):
+		return
+	_end_attack(tok)
+
+
+## EMBOSCADA: se hunde, la tierra se levanta bajo el jugador (0,7 s de aviso) y sale de golpe.
+## Al final el núcleo queda expuesto ahí mismo.
+func _atk_ambush(tok: int) -> void:
+	body.mood = 0
+	body.pose = "sprout_sink_0"
+	if not await _wait(0.35, tok):
+		return
+	_set_buried(true)
+	var at := global_position
+	if _player_ok():
+		at = _clamp_floor(_player_feet() + Vector2(0, -12))
+	var m := Fx.Mound.new()
+	m.boss = self
+	m.player = player
+	m.dmg = AMBUSH_DMG
+	get_parent().add_child(m)
+	m.global_position = at
+	core.pos = at
+	if not await _wait(m.warn, tok):
+		return
+	global_position = at
+	_set_buried(false)
+	body.mood = 1
+	body.atk_pose = "spore_0"
+	body.act(0.5)
+	if not await _wait(0.6, tok):
+		return
+	state = "idle"
+	body.mood = 0
+	_cd = PAUSE[phase - 1]
+	core.pos = global_position
+	core.face = body.face
+	core.expose(EXPOSE_AFTER)
+
+
+func _clamp_floor(p: Vector2) -> Vector2:
+	return Vector2(clampf(p.x, arena_rect.position.x + 70.0, arena_rect.end.x - 70.0),
+		clampf(p.y, arena_rect.position.y + 150.0, arena_rect.end.y - 30.0))
 
 
 # --- Daño y fases -------------------------------------------------------------------
 
 func take_hit(amount: int, from: Vector2) -> void:
-	if state in ["intro", "transition", "dead", "paused", "final", "burrowed"]:
+	if state in ["intro", "transition", "dead", "paused", "final", "burrowed"] and not (is_instance_valid(core) and core.exposed):
 		GameFeel.flash(body, 0.06, Color(0.7, 0.9, 0.6))
 		return
 	# el brote solo es la superficie: recibe el 25 %; el núcleo expuesto, todo
-	var exposed := state == "exposed"
+	var exposed := is_instance_valid(core) and core.exposed
 	var dmg := amount if exposed else maxi(1, ceili(amount * SPROUT_MULT))
 	var toward := from - _core()
 	toward = Vector2.DOWN if toward.length() < 0.01 else toward.normalized()
@@ -285,7 +532,7 @@ func take_hit(amount: int, from: Vector2) -> void:
 		return
 	if _check_phase():
 		return
-	if state in ["idle", "attack"]:
+	if state in ["idle", "attack"] and not exposed:
 		_poise += dmg
 		if _poise >= POISE[phase - 1]:
 			_poise = 0
@@ -311,11 +558,15 @@ func _enter_phase(n: int) -> void:
 		_fit_hurtbox()
 	phase_changed.emit(n, phase_title(n - 1))
 	_say(phase_title(n - 1), ACCENT, 1.4)
+	if is_instance_valid(core):
+		core.pos = global_position
+		core.bed = core_bed
 	if not await _wait(1.2, tok):
 		return
 	body.mood = 0
 	state = "idle"
 	_cd = 0.6
+	_move_t = randf_range(MOVE_EVERY[0], MOVE_EVERY[1])
 
 
 func debug_next_phase() -> void:
@@ -342,6 +593,12 @@ func _stagger() -> void:
 	state = "idle"
 	_cd = 0.5
 	body.mood = 0
+
+
+func _set_breath_off() -> void:
+	for b in beds:
+		if is_instance_valid(b):
+			b.set("breathing", false)
 
 
 func _clear_world() -> void:
@@ -375,6 +632,7 @@ func start_intro(skip: bool) -> void:
 func begin_fight() -> void:
 	state = "idle"
 	_cd = 1.0
+	_move_t = randf_range(MOVE_EVERY[0], MOVE_EVERY[1])
 
 
 func pause_ai() -> void:
@@ -387,6 +645,10 @@ func _die() -> void:
 	_interrupt()
 	state = "dead"
 	body.pose = "wither_1"
+	if is_instance_valid(core):
+		core.stop()
+		core.hide_now()
+		_set_breath_off()
 	remove_from_group("enemies")
 	_clear_world()
 	defeated.emit()

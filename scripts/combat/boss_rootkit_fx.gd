@@ -217,3 +217,357 @@ class Bubble extends Node2D:
 		draw_rect(Rect2(-w * 0.5, -22, w, 28), Color(0.03, 0.06, 0.02, 0.85 * a))
 		draw_rect(Rect2(-w * 0.5, -22, w, 28), Color(col, a), false, 2.0)
 		draw_string(f, Vector2(-w * 0.5 + 10, -3), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(col, a))
+
+
+# ====================================================================================
+# CANTEROS: los 6 pintados en arena_rootkit.png (3 por lado del pasillo central)
+# ====================================================================================
+
+const ArenaFx := preload("res://scripts/combat/boss_arena_fx.gd")
+const ARENA_PNG := "res://assets/sprites/arenas/arena_rootkit.png"
+const ARENA_IMG := Vector2(1672, 941)
+## Rectángulo de cada cantero en píxeles del PNG (borde negro incluido), medido sobre arena_rootkit.png.
+## Orden: izquierda arriba→abajo, derecha arriba→abajo.
+const BED_PX := [
+	[Rect2(216, 307, 461, 86), "lettuce"], [Rect2(198, 446, 475, 87), "tomato"], [Rect2(189, 584, 483, 91), "lettuce"],
+	[Rect2(995, 305, 458, 88), "tomato"], [Rect2(999, 446, 475, 87), "lettuce"], [Rect2(1002, 583, 481, 92), "tomato"],
+]
+## Lo que sobresale de las plantas por encima del borde (estacas de los tomates), en px del PNG.
+const BED_TOP_PX := 16.0
+
+
+## Un cantero. No dibuja nada mientras está tranquilo (se ve el pintado del fondo); cuando el núcleo está
+## debajo "respira": redibuja su recorte del fondo con un pulso de escala y la tierra se agrieta.
+class Bed extends Node2D:
+	var index := 0
+	var kind := "lettuce"        ## lettuce | tomato
+	var infected := false
+	var hp := 3
+	var rect := Rect2()          ## en coordenadas de la arena
+	var breath := 0.0            ## 0..1 (lo sube el núcleo cuando está debajo)
+	var breathing := false
+	var t := 0.0
+	var _src := Rect2()
+	var _dst := Rect2()
+	var _tex: Texture2D
+
+	## Píxeles del PNG de la arena -> coordenadas de la arena (misma cuenta que ArenaFx.Backdrop._dest).
+	static func img_to_arena(r: Rect2, arena: Rect2) -> Rect2:
+		var f: Array = ArenaFx.FLOOR_FRAC.get("rootkit", ArenaFx.FLOOR_FRAC["default"])
+		var sx: float = arena.size.x / ((float(f[2]) - float(f[0])) * ARENA_IMG.x)
+		var sy: float = arena.size.y / ((float(f[3]) - float(f[1])) * ARENA_IMG.y)
+		var o := arena.position - Vector2(float(f[0]) * ARENA_IMG.x * sx, float(f[1]) * ARENA_IMG.y * sy)
+		return Rect2(o + r.position * Vector2(sx, sy), r.size * Vector2(sx, sy))
+
+	func setup(i: int, arena: Rect2) -> void:
+		index = i
+		var row: Array = BED_PX[i]
+		kind = str(row[1])
+		var px: Rect2 = row[0]
+		rect = img_to_arena(px, arena)
+		_src = Rect2(px.position - Vector2(0, BED_TOP_PX), px.size + Vector2(0, BED_TOP_PX))
+		_dst = img_to_arena(_src, arena)
+
+	func _ready() -> void:
+		z_index = -5
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_tex = load(ARENA_PNG) if ResourceLoader.exists(ARENA_PNG) else null
+
+	## Punto donde sale el brote (sobre la tierra, a lo largo del cantero).
+	func spot(u: float = 0.5) -> Vector2:
+		return Vector2(rect.position.x + rect.size.x * lerpf(0.2, 0.8, u), rect.position.y + rect.size.y * 0.62)
+
+	func clean() -> void:
+		infected = false
+		hp = 3
+
+	func _process(delta: float) -> void:
+		t += delta
+		breath = move_toward(breath, 1.0 if breathing else 0.0, delta * 2.5)
+		if breath > 0.0 or breathing:
+			queue_redraw()
+
+	func _draw() -> void:
+		if breath <= 0.01 or _tex == null:
+			return
+		# pulso lento y hondo, anclado abajo: la tierra se hincha y se desinfla
+		var p := (sin(t * 4.2) * 0.5 + 0.5) * breath
+		var sc := Vector2(1.0 + 0.012 * p, 1.0 + 0.07 * p)
+		var c := Vector2(_dst.get_center().x, _dst.end.y)
+		draw_set_transform(c, 0.0, sc)
+		draw_texture_rect_region(_tex, Rect2(_dst.position - c, _dst.size), _src, Color(1.0 - 0.12 * p, 1.0 - 0.18 * p, 1.0 - 0.05 * p))
+		draw_set_transform(Vector2.ZERO)
+		# grietas que tiemblan sobre la tierra del cantero
+		var crack := Spr.tex("boss_rootkit_crack")
+		if crack:
+			for k in 3:
+				var u := 0.25 + 0.25 * k
+				var at := Vector2(rect.position.x + rect.size.x * u + sin(t * 31.0 + k) * 2.0 * breath, rect.position.y + rect.size.y * 0.5)
+				var s := 0.55 * (0.8 + 0.2 * sin(t * 4.2 + k))
+				draw_set_transform(at, 0.0, Vector2(s, s * 0.55))
+				draw_texture(crack, -crack.get_size() * 0.5, Color(1, 1, 1, 0.85 * breath))
+				draw_set_transform(Vector2.ZERO)
+
+
+# ====================================================================================
+# NÚCLEO: viaja bajo tierra entre canteros; solo se ve la pista (grietas) hasta que se expone
+# ====================================================================================
+
+class Core extends Node2D:
+	signal arrived
+	signal exposed_changed(on: bool)
+	const SPEED := 380.0
+	const TRAIL_STEP := 30.0
+	const TRAIL_LIFE := 2.4
+	## El bulbo expuesto se dibuja más chico que su recorte (cabe en el cantero).
+	const DRAW_SCALE := 0.62
+	var pos := Vector2.ZERO
+	var exposed := false
+	var dazed := false
+	var moving := false
+	var beds: Array = []
+	var bed := -1
+	var face := -1.0
+	var t := 0.0
+	var _exp_left := 0.0
+	var _from := Vector2.ZERO
+	var _to := Vector2.ZERO
+	var _k := 0.0
+	var _dur := 1.0
+	var _trail: Array = []       ## [pos, age, seed]
+	var _since := 0.0
+
+	func _ready() -> void:
+		z_index = 0
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+
+	## Sale a la superficie `time` s: vulnerable (daño x1).
+	func expose(time: float) -> void:
+		_exp_left = maxf(_exp_left, time)
+		if not exposed:
+			exposed = true
+			exposed_changed.emit(true)
+
+	func hide_now() -> void:
+		_exp_left = 0.0
+		dazed = false
+		if exposed:
+			exposed = false
+			exposed_changed.emit(false)
+
+	## Viaja bajo tierra hasta el cantero `i` (o hasta un punto, con burrow_to_point).
+	func burrow_to(i: int) -> void:
+		bed = i
+		var b: Node = beds[i]
+		burrow_to_point(b.call("spot", randf_range(0.3, 0.7)))
+
+	func burrow_to_point(p: Vector2) -> void:
+		hide_now()
+		_from = pos
+		_to = p
+		_k = 0.0
+		_dur = maxf(0.5, _from.distance_to(_to) / SPEED)
+		moving = true
+		_since = TRAIL_STEP
+		_set_breath()
+
+	func stop() -> void:
+		moving = false
+
+	func _set_breath() -> void:
+		for b in beds:
+			if is_instance_valid(b):
+				b.set("breathing", not moving and not exposed and int(b.get("index")) == bed)
+
+	func _process(delta: float) -> void:
+		t += delta
+		if exposed:
+			_exp_left -= delta
+			if _exp_left <= 0.0:
+				hide_now()
+		if moving:
+			_k = minf(1.0, _k + delta / _dur)
+			var e := _k * _k * (3.0 - 2.0 * _k)
+			var np := _from.lerp(_to, e) + Vector2(0, sin(_k * PI * 3.0) * 10.0)
+			_since += np.distance_to(pos)
+			if absf(np.x - pos.x) > 0.5:
+				face = signf(np.x - pos.x)
+			pos = np
+			if _since >= TRAIL_STEP:
+				_since = 0.0
+				_trail.append([pos, 0.0, randf() * TAU])
+			if _k >= 1.0:
+				moving = false
+				arrived.emit()
+		for c in _trail:
+			c[1] += delta
+		_trail = _trail.filter(func(c: Array) -> bool: return float(c[1]) < TRAIL_LIFE)
+		_set_breath()
+		queue_redraw()
+
+	func _draw() -> void:
+		var crack := Spr.tex("boss_rootkit_crack")
+		# rastro: grietas que tiemblan y se apagan
+		for c in _trail:
+			var age: float = c[1]
+			var a := clampf(1.0 - age / TRAIL_LIFE, 0.0, 1.0)
+			var at: Vector2 = c[0] + Vector2(sin(t * 38.0 + float(c[2])) * 2.0 * a, 0)
+			_soil(at, Vector2(30, 13) * (0.8 + 0.2 * a), 0.55 * a)
+			if crack:
+				var s := 0.62 + 0.18 * a
+				draw_set_transform(at, float(c[2]) * 0.2, Vector2(s, s * 0.6))
+				draw_texture(crack, -crack.get_size() * 0.5, Color(1, 1, 1, a))
+				draw_set_transform(Vector2.ZERO)
+			else:
+				draw_circle(at, 10.0, Color(0.35, 0.22, 0.12, a))
+		# frente del túnel: montículo que tiembla fuerte
+		if moving:
+			var at := pos + Vector2(sin(t * 50.0) * 3.0, cos(t * 43.0) * 1.5)
+			_soil(at, Vector2(44, 19), 0.7)
+			# terrones que saltan del frente del túnel
+			for k in 5:
+				var ph := fmod(t * 2.6 + k * 0.2, 1.0)
+				var dx := (float(k) - 2.0) * 9.0
+				draw_rect(Rect2(at + Vector2(dx * (0.5 + ph), -38.0 * ph * (1.0 - ph) * 4.0 * 0.6 - 4.0), Vector2(5, 5)), Color(0.36, 0.23, 0.12, 1.0 - ph))
+			if crack:
+				var s := 1.0 + 0.08 * sin(t * 14.0)
+				draw_set_transform(at, 0.0, Vector2(s, s * 0.7))
+				draw_texture(crack, -crack.get_size() * 0.5)
+				draw_set_transform(Vector2.ZERO)
+			else:
+				draw_circle(at, 16.0, Color(0.4, 0.26, 0.14))
+		if exposed:
+			var n := "core_dazed_0" if dazed else "core_idle_%d" % (int(t * 3.0) % 2)
+			var tex := Spr.tex("boss_rootkit_" + n)
+			if tex:
+				var s := DRAW_SCALE * (1.0 + 0.03 * sin(t * 6.0))
+				draw_set_transform(pos, 0.0, Vector2(s * (-face if face > 0.0 else 1.0), s))
+				draw_texture(tex, Vector2(-tex.get_width() * 0.5, -tex.get_height()))
+				draw_set_transform(Vector2.ZERO)
+			else:
+				draw_circle(pos + Vector2(0, -50), 40.0, CORE)
+
+	## Mancha de tierra removida (oscura) bajo cada grieta: se lee sobre la grava clara.
+	func _soil(at: Vector2, r: Vector2, a: float) -> void:
+		draw_set_transform(at, 0.0, Vector2(r.x / 10.0, r.y / 10.0))
+		draw_circle(Vector2.ZERO, 10.0, Color(0.2, 0.12, 0.06, a))
+		draw_set_transform(Vector2.ZERO)
+
+
+# ====================================================================================
+# PROYECTILES y AVISOS
+# ====================================================================================
+
+const GameFeel := preload("res://scripts/combat/game_feel.gd")
+const BossFx := preload("res://scripts/combat/boss_fx.gd")
+
+
+class RHazard extends BossFx.Hazard:
+	func parried() -> bool:
+		if not player_ok():
+			return false
+		var cc: Node = _who().get("class_controller")
+		return cc != null and bool(cc.get("parrying")) and bool(cc.call("parry_covers", global_position))
+
+	func feet_in(center: Vector2, r: float, flat: float = 0.5) -> bool:
+		if not player_ok():
+			return false
+		var d := player_feet() - center
+		return Vector2(d.x, d.y / flat).length() < r
+
+
+## Proyectil con sprite (semillas...). Igual que el Proj de PHISHING.
+class Proj extends RHazard:
+	var tex_name := "p_seed"     ## boss_rootkit_<tex_name>
+	var vel := Vector2.ZERO
+	var r := 12.0
+	var dmg := 1
+	var life := 3.0
+	var size := 30.0             ## lado mayor en pantalla
+	var parryable := true
+	var unblockable := false
+	var rotate := true
+	var t := 0.0
+	var reflected := false
+
+	func _ready() -> void:
+		z_index = 6
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+
+	func _process(delta: float) -> void:
+		t += delta
+		global_position += vel * delta
+		if reflected:
+			if is_instance_valid(boss) and global_position.distance_to(boss.call("lock_point")) < 70.0:
+				boss.call("take_hit", 3, global_position)
+				GameFeel.parry_burst(get_parent(), global_position, 30.0)
+				queue_free()
+				return
+		elif touch_any(r):
+			if first_hit():
+				if parryable and parried():
+					_who().call("take_hit", dmg, global_position, false)
+					reflected = true
+					vel = ((boss.call("lock_point") as Vector2) - global_position).normalized() * maxf(vel.length() * 1.2, 520.0) if is_instance_valid(boss) else -vel
+					GameFeel.parry_burst(get_parent(), global_position, 30.0)
+				else:
+					hurt(dmg, unblockable or not parryable)
+					queue_free()
+					return
+			_victim = null
+		if t > life:
+			queue_free()
+			return
+		queue_redraw()
+
+	func _draw() -> void:
+		var tex := Spr.tex("boss_rootkit_" + tex_name)
+		if tex == null:
+			draw_circle(Vector2.ZERO, r, PETAL)
+			return
+		var k := size / maxf(tex.get_width(), tex.get_height())
+		# las semillas están dibujadas de punta hacia arriba: girar para que apunten a donde van
+		draw_set_transform(Vector2.ZERO, (vel.angle() + PI * 0.5) if rotate else 0.0, Vector2(k, k))
+		draw_texture(tex, -tex.get_size() * 0.5, Color(1, 0.95, 0.6) if reflected else Color.WHITE)
+		draw_set_transform(Vector2.ZERO)
+
+
+## EMBOSCADA: la tierra se levanta bajo el jugador (aviso) y después sale el brote de golpe.
+class Mound extends RHazard:
+	var warn := 0.7
+	var rx := 62.0
+	var dmg := 2
+	var t := 0.0
+	var burst := false
+
+	func _ready() -> void:
+		z_index = -4
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+
+	func _process(delta: float) -> void:
+		t += delta
+		if not burst and t >= warn:
+			burst = true
+			for v in victims():
+				_victim = v
+				if feet_in(global_position, rx) and first_hit("burst%d" % v.get_instance_id()):
+					hurt(dmg, false)
+			_victim = null
+			GameFeel.dust(get_parent(), global_position, 10, Vector2(0, -60), 6.0, Vector2(40, 10))
+		if t > warn + 0.5:
+			queue_free()
+			return
+		queue_redraw()
+
+	func _draw() -> void:
+		var k := clampf(t / warn, 0.0, 1.0)
+		if not burst:
+			ellipse(Vector2.ZERO, Vector2(rx, rx * 0.5) * (0.6 + 0.4 * k), Color(DANGER, 0.18 + 0.2 * k))
+			ellipse_line(Vector2.ZERO, Vector2(rx, rx * 0.5), Color(DANGER, 0.7), 2.0)
+		var crack := Spr.tex("boss_rootkit_crack")
+		if crack:
+			var s := 0.6 + 0.5 * k
+			var sh := Vector2(sin(t * 60.0) * 3.0 * k, -6.0 * k)
+			draw_set_transform(sh, 0.0, Vector2(s, s * 0.65))
+			draw_texture(crack, -crack.get_size() * 0.5, Color(1, 1, 1, 1.0 if not burst else clampf(1.0 - (t - warn) / 0.5, 0.0, 1.0)))
+			draw_set_transform(Vector2.ZERO)
