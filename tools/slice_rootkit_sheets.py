@@ -78,8 +78,8 @@ ITEM_SHEETS = {
               "spore_lettuce": (6, 150), "bed_clean_fx": (7, 150)},
     # Drawn: 1 seed, 2 seed fan, 3 spore cluster, 4 spore cloud, 5 small shards, 6 big shard,
     # 7 sap sac, 8 water jet.
-    "proj8": {"p_seed": (0, 24), "p_seeds": (1, 44), "p_spore": (2, 30), "p_spore_cloud": (3, 96),
-              "p_glass_s": (4, 34), "p_glass": (5, 40), "p_sap": (6, 48), "p_water": (7, 90)},
+    "proj8": {"p_seed": (0, 32), "p_seeds": (1, 44), "p_spore": (2, 30), "p_spore_cloud": (3, 96),
+              "p_glass_s": (4, 34), "p_glass": (5, 52), "p_sap": (6, 48), "p_water": (7, 90)},
     # Order matches.
     "props8": {"tank_full": (0, 100), "tank_empty": (1, 100), "hose": (2, 70), "crack": (3, 64),
                "root_glow": (4, 120), "main_root": (5, 140), "root_grip": (6, 140),
@@ -88,8 +88,8 @@ ITEM_SHEETS = {
 ## Plan names with no drawn cell, cut from part of another cell:
 ## name -> (sheet, cell, crop box as fractions of the cell's bbox (x0, y0, x1, y1), longest side).
 DERIVED = {
-    "p_tomato": ("beds8", 1, (0.10, 0.18, 0.27, 0.62), 22),       # one tomato of the healthy bed
-    "p_splash": ("proj8", 7, (0.0, 0.0, 1.0, 1.0), 48),           # the jet's loose drops (see _drops)
+    "p_tomato": ("beds8", 1, (0.10, 0.18, 0.27, 0.62), 30),       # one tomato of the healthy bed
+    "p_splash": ("proj8", 7, (0.0, 0.0, 1.0, 1.0), 62),           # the jet's loose drops (see _drops)
     "p_root_tip": ("props8", 7, (0.0, 0.0, 0.47, 1.0), 64),       # left hooked root of roots_close
 }
 ## bed_dead has no cell either: the infected lettuce bed, recoloured dry (like morph8's wither).
