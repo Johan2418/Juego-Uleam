@@ -571,3 +571,340 @@ class Mound extends RHazard:
 			draw_set_transform(sh, 0.0, Vector2(s, s * 0.65))
 			draw_texture(crack, -crack.get_size() * 0.5, Color(1, 1, 1, 1.0 if not burst else clampf(1.0 - (t - warn) / 0.5, 0.0, 1.0)))
 			draw_set_transform(Vector2.ZERO)
+
+
+# ====================================================================================
+# TANQUE y MANGUERA (abajo a la derecha, sobre los pintados del fondo)
+# ====================================================================================
+
+## Medidas sobre arena_rootkit.png (px del PNG).
+const TANK_PX := Rect2(1500, 600, 150, 240)
+## Vidrio con agua (de la línea de agua pintada al fondo del vidrio).
+const GLASS_PX := Rect2(1517, 694, 115, 86)
+## Canilla: de ahí sale la manguera.
+const FAUCET_PX := Vector2(1547, 770)
+## Manguera enrollada pintada, y un parche de grava del mismo tamaño para taparla mientras se usa.
+const COIL_PX := Rect2(1360, 770, 128, 74)
+const GRAVEL_PX := Rect2(1360, 688, 128, 74)
+const HOSE_GREEN := Color(0.2, 0.62, 0.22)
+const HOSE_DARK := Color(0.05, 0.2, 0.06)
+const WATER := Color(0.55, 0.9, 1.0)
+
+## Vacía el vidrio pintado: los píxeles cian del agua pasan a vidrio gris claro.
+const GLASS_SHADER := """
+shader_type canvas_item;
+void fragment() {
+	vec4 c = texture(TEXTURE, UV);
+	float cyan = step(c.r + 0.12, c.b) * step(c.r + 0.08, c.g);
+	float lum = dot(c.rgb, vec3(0.3, 0.59, 0.11));
+	vec3 glass = mix(vec3(lum), vec3(0.78, 0.87, 0.88), 0.45);
+	COLOR = vec4(mix(c.rgb, glass, cyan * 0.92), c.a);
+}
+"""
+
+
+class Tank extends Node2D:
+	const DRAIN_PER_S := 1.0 / 12.0
+	const REFILL_PER_S := 1.0 / 8.0
+	var water := 1.0             ## 0..1
+	var spraying := false
+	var arena := Rect2()
+	var t := 0.0
+	var _glass: Node2D
+
+	func setup(a: Rect2) -> void:
+		arena = a
+
+	func _ready() -> void:
+		z_index = -4
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_glass = GlassEmpty.new()
+		_glass.tank = self
+		var m := ShaderMaterial.new()
+		var sh := Shader.new()
+		sh.code = GLASS_SHADER
+		m.shader = sh
+		_glass.material = m
+		add_child(_glass)
+
+	## Punto de la canilla, en coordenadas de la arena.
+	func faucet() -> Vector2:
+		return Bed.img_to_arena(Rect2(FAUCET_PX, Vector2.ONE), arena).position
+
+	func rect() -> Rect2:
+		return Bed.img_to_arena(TANK_PX, arena)
+
+	func refill() -> void:
+		water = 1.0
+
+	func _process(delta: float) -> void:
+		t += delta
+		if spraying:
+			water = maxf(0.0, water - DRAIN_PER_S * delta)
+		else:
+			water = minf(1.0, water + REFILL_PER_S * delta)
+		_glass.queue_redraw()
+		queue_redraw()
+
+	func _draw() -> void:
+		# línea de agua (brilla) y aviso cuando está vacío
+		var g := Bed.img_to_arena(GLASS_PX, arena)
+		var y := g.end.y - g.size.y * water
+		if water > 0.01:
+			draw_line(Vector2(g.position.x + 2, y), Vector2(g.end.x - 2, y), Color(0.85, 1.0, 1.0, 0.9), 2.0)
+		elif fmod(t, 0.5) < 0.3:
+			draw_rect(g.grow(2.0), Color(1, 0.4, 0.3, 0.8), false, 2.0)
+
+
+## El vidrio vacío por encima de la línea de agua (recorte del fondo con GLASS_SHADER).
+class GlassEmpty extends Node2D:
+	var tank: Tank
+	var _tex: Texture2D
+
+	func _ready() -> void:
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_tex = load(ARENA_PNG) if ResourceLoader.exists(ARENA_PNG) else null
+
+	func _draw() -> void:
+		if _tex == null or tank == null:
+			return
+		var empty := 1.0 - tank.water
+		if empty <= 0.005:
+			return
+		var src := Rect2(GLASS_PX.position, Vector2(GLASS_PX.size.x, GLASS_PX.size.y * empty))
+		draw_texture_rect_region(_tex, Bed.img_to_arena(src, tank.arena), src)
+
+
+## La manguera: un jugador a la vez. Mientras la tiene, K riega (cono corto de agua).
+class Hose extends Node2D:
+	const MAX_LEN := 520.0
+	const GRAB_R := 120.0
+	const CONE_LEN := 140.0
+	const CONE_DEG := 50.0
+	var tank: Tank
+	var boss: Node
+	var holder: Node2D = null
+	var aim := Vector2.LEFT
+	var t := 0.0
+	var _spray_left := 0.0
+	var _dir := Vector2.ZERO
+	var _fx_cd := 0.0
+	var _hint := 0.0
+	var _tex: Texture2D
+
+	func _ready() -> void:
+		z_index = -3
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_tex = load(ARENA_PNG) if ResourceLoader.exists(ARENA_PNG) else null
+
+	func _exit_tree() -> void:
+		drop()
+
+	func can_grab(p: Node2D) -> bool:
+		if holder != null or p == null or not is_instance_valid(p) or tank == null:
+			return false
+		if bool(p.get("coop_ko")) or bool(p.get("_knocked_down")):
+			return false
+		return p.global_position.distance_to(tank.faucet()) < GRAB_R
+
+	func grab(p: Node2D) -> void:
+		if not can_grab(p):
+			return
+		holder = p
+		_hint = 3.0
+		var cc: Node = p.get("class_controller")
+		if cc:
+			cc.set("special_override", Callable(self, "_on_special"))
+
+	## Suelta la manguera (vuelve enrollada junto al tanque) y devuelve el especial de la clase.
+	func drop() -> void:
+		if holder != null and is_instance_valid(holder):
+			var cc: Node = holder.get("class_controller")
+			if cc:
+				cc.set("special_override", Callable())
+		holder = null
+		_spray_left = 0.0
+		if tank:
+			tank.spraying = false
+
+	## Riega `dur` s hacia `dir` (Vector2.ZERO = hacia donde mira el jugador). Lo usa K y las pruebas.
+	func spray(dur: float, dir: Vector2 = Vector2.ZERO) -> void:
+		_spray_left = dur
+		_dir = dir
+
+	func _on_special() -> void:
+		spray(0.45)
+
+	func _hand() -> Vector2:
+		return holder.global_position + Vector2(aim.x * 16.0, -30.0)
+
+	func _unhandled_input(event: InputEvent) -> void:
+		if tank == null:
+			return
+		for p in get_tree().get_nodes_in_group("player"):
+			if not (p is Node2D) or not p.has_method("act"):
+				continue
+			if not event.is_action_pressed(str(p.call("act", "interact"))):
+				continue
+			if holder == p:
+				drop()
+				get_viewport().set_input_as_handled()
+				return
+			if can_grab(p):
+				grab(p)
+				get_viewport().set_input_as_handled()
+				return
+
+	func _process(delta: float) -> void:
+		t += delta
+		_hint = maxf(0.0, _hint - delta)
+		if holder != null:
+			if not is_instance_valid(holder) or bool(holder.get("coop_ko")) or bool(holder.get("_knocked_down")) \
+					or holder.global_position.distance_to(tank.faucet()) > MAX_LEN:
+				drop()
+		var spraying := false
+		if holder != null:
+			var fv: Vector2 = holder.get("facing_vec") if holder.get("facing_vec") != null else Vector2.LEFT
+			aim = _dir if _dir != Vector2.ZERO else (fv if fv != Vector2.ZERO else aim)
+			aim = aim.normalized()
+			if holder.has_method("act") and Input.is_action_pressed(str(holder.call("act", "action_secondary"))):
+				_spray_left = maxf(_spray_left, 0.08)
+			if _spray_left > 0.0:
+				_spray_left -= delta
+				spraying = tank.water > 0.0
+			if _spray_left <= 0.0:
+				_dir = Vector2.ZERO
+		tank.spraying = spraying
+		if spraying:
+			_fx_cd -= delta
+			if _fx_cd <= 0.0:
+				_fx_cd = 0.12
+				var tip := _hand() + aim * CONE_LEN * 0.85
+				if is_instance_valid(boss) and boss.has_method("water_hit"):
+					boss.call("water_hit", tip, _hand(), aim)
+		queue_redraw()
+
+	func _draw() -> void:
+		var f := tank.faucet() if tank else Vector2.ZERO
+		if holder == null:
+			# enrollada (la pintada del fondo); aviso si alguien está cerca
+			for p in get_tree().get_nodes_in_group("player"):
+				if p is Node2D and can_grab(p):
+					var txt := "%s  agarrar manguera" % GameState.btn("interact")
+					_label(f + Vector2(0, -150), txt, Color(0.8, 1.0, 0.7))
+					break
+			return
+		# tapa la manguera enrollada pintada con grava (la manguera está en uso)
+		if _tex:
+			draw_texture_rect_region(_tex, Bed.img_to_arena(COIL_PX, tank.arena), GRAVEL_PX)
+		# manguera estirada de la canilla a la mano, con una curva que se tensa al alejarse
+		var h := _hand()
+		var d := f.distance_to(h)
+		var sag := clampf(1.0 - d / MAX_LEN, 0.0, 1.0) * 60.0 + 6.0
+		var mid := (f + h) * 0.5 + Vector2(0, sag)
+		var pts := PackedVector2Array()
+		for i in 17:
+			var u := i / 16.0
+			pts.append(f.lerp(mid, u).lerp(mid.lerp(h, u), u))
+		var tense := d > MAX_LEN * 0.85
+		draw_polyline(pts, HOSE_DARK, 9.0)
+		draw_polyline(pts, Color(0.85, 0.3, 0.2) if tense and fmod(t, 0.3) < 0.15 else HOSE_GREEN, 5.0)
+		# chorro
+		if tank.spraying:
+			var wt := Spr.tex("boss_rootkit_p_water")
+			if wt:
+				var k := CONE_LEN / float(wt.get_width())
+				var wob := 1.0 + sin(t * 30.0) * 0.06
+				# p_water está dibujado apuntando a la IZQUIERDA (boquilla a la izquierda): girar para que salga de la mano
+				draw_set_transform(h + aim * CONE_LEN * 0.5, (aim).angle() + PI, Vector2(k * wob, k * 0.9))
+				draw_texture(wt, -wt.get_size() * 0.5, Color(1, 1, 1, 0.95))
+				draw_set_transform(Vector2.ZERO)
+			else:
+				draw_line(h, h + aim * CONE_LEN, WATER, 8.0)
+		elif tank.water <= 0.0 and (Input.is_action_pressed(str(holder.call("act", "action_secondary"))) if holder.has_method("act") else false):
+			_label(h + Vector2(0, -70), "¡SIN AGUA!", Color(1, 0.5, 0.4))
+		if _hint > 0.0:
+			_label(h + Vector2(0, -95), "%s regar  ·  %s soltar" % [GameState.btn("action_secondary"), GameState.btn("interact")], Color(0.8, 1.0, 0.7))
+
+	func _label(at: Vector2, txt: String, col: Color) -> void:
+		var fnt := ThemeDB.fallback_font
+		var w := fnt.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x + 16.0
+		draw_rect(Rect2(at.x - w * 0.5, at.y - 18, w, 24), Color(0.02, 0.05, 0.02, 0.8))
+		draw_rect(Rect2(at.x - w * 0.5, at.y - 18, w, 24), col, false, 1.5)
+		draw_string(fnt, Vector2(at.x - w * 0.5 + 8, at.y), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, col)
+
+
+## Tierra mojada: se oscurece y las raíces brillan unos segundos, en dirección al núcleo.
+class RootGlow extends Node2D:
+	const LIFE := 3.0
+	var toward := Vector2.ZERO   ## dirección al núcleo (ZERO = sin pista)
+	var reach := 0.0             ## largo del rastro de raíces hacia el núcleo
+	var t := 0.0
+
+	func _init() -> void:
+		add_to_group("rootkit_glow")
+
+	func _ready() -> void:
+		z_index = -6
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+
+	func _process(delta: float) -> void:
+		t += delta
+		if t > LIFE:
+			queue_free()
+			return
+		queue_redraw()
+
+	func _draw() -> void:
+		var a := clampf(1.0 - (t - LIFE * 0.6) / (LIFE * 0.4), 0.0, 1.0)
+		# mancha mojada (tierra oscura)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2(5.0, 2.2))
+		draw_circle(Vector2.ZERO, 10.0, Color(0.1, 0.06, 0.03, 0.7 * a))
+		draw_set_transform(Vector2.ZERO)
+		var tex := Spr.tex("boss_rootkit_root_glow")
+		var pulse := 0.75 + 0.25 * sin(t * 7.0)
+		# rastro de raíces brillantes que señala hacia donde está el núcleo
+		if toward != Vector2.ZERO and reach > 10.0:
+			var n := maxi(2, int(reach / 26.0))
+			var prev := Vector2.ZERO
+			for i in n:
+				var u := float(i + 1) / float(n)
+				var p := toward * reach * u + toward.orthogonal() * sin(u * 9.0 + t * 2.0) * 7.0
+				var ga := a * pulse * (1.0 - u * 0.5)
+				draw_line(prev, p, Color(0.02, 0.08, 0.08, ga), 9.0)
+				draw_line(prev, p, Color(0.45, 1.0, 1.0, ga), 4.0)
+				draw_circle(p, 3.0, Color(0.85, 1.0, 1.0, ga))
+				prev = p
+		if tex:
+			var k := 0.72
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2(k, k * 0.62))
+			draw_texture(tex, -tex.get_size() * 0.5, Color(1.2, 1.2, 1.2, a * pulse))
+			draw_set_transform(Vector2.ZERO)
+
+
+## Salpicadura al exponer el núcleo o limpiar un cantero.
+class Splash extends Node2D:
+	var t := 0.0
+
+	func _ready() -> void:
+		z_index = 7
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+
+	func _process(delta: float) -> void:
+		t += delta
+		if t > 0.45:
+			queue_free()
+			return
+		queue_redraw()
+
+	func _draw() -> void:
+		var tex := Spr.tex("boss_rootkit_p_splash")
+		var k := 1.0 + t * 1.6
+		var a := clampf(1.0 - t / 0.45, 0.0, 1.0)
+		if tex:
+			for sx in [-1.0, 1.0]:
+				draw_set_transform(Vector2(sx * 16.0 * k, -10.0), 0.0, Vector2(sx * k, k))
+				draw_texture(tex, -tex.get_size() * 0.5, Color(1, 1, 1, a))
+				draw_set_transform(Vector2.ZERO)
+		else:
+			draw_circle(Vector2.ZERO, 20.0 * k, Color(WATER, a))

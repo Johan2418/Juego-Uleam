@@ -169,6 +169,9 @@ func _run() -> void:
 		_check("ataque %s vuelve a idle en < 6 s (%.1f s)" % [a, (Time.get_ticks_msec() - t0) / 1000.0], started and back)
 	boss.set("_cd", 99.0)
 	await _wait_state(boss, ["idle"], 6.0)
+	await _water_checks(arena, boss)
+	boss.set("_cd", 99.0)
+	await _wait_state(boss, ["idle"], 8.0)
 	# --- daño: un golpe al brote solo hace el 25 %
 	boss.call("pause_ai")
 	boss.set("state", "idle")
@@ -203,7 +206,140 @@ func _run() -> void:
 	boss.set("state", "idle")
 	boss.call("take_hit", (int(boss.get("hp")) + 5) * 4, boss.global_position)
 	_check("vida a 0 -> defeated", won[0] and str(boss.get("state")) == "dead" and int(boss.get("hp")) == 0)
+	await _coop_checks()
 	_finish()
+
+
+## Task 4: tanque, manguera y riego.
+func _water_checks(arena: Node, boss: Node) -> void:
+	var tank: Node = boss.get("tank")
+	var hose: Node = boss.get("hose")
+	_check("tanque y manguera existen", tank != null and hose != null)
+	if tank == null or hose == null:
+		return
+	var p: Node2D = arena.get("player")
+	var cc: Node = p.get("class_controller")
+	var tank_at: Vector2 = tank.call("faucet")
+	# interactuar junto al tanque: agarra la manguera
+	p.global_position = tank_at + Vector2(-60, 10)
+	await _wait(0.2)
+	_check("junto al tanque se ve el aviso de interactuar", bool(hose.call("can_grab", p)))
+	var ev := InputEventAction.new()
+	ev.action = str(p.call("act", "interact"))
+	ev.pressed = true
+	Input.parse_input_event(ev)
+	await _wait(0.2)
+	var ev2 := InputEventAction.new()
+	ev2.action = ev.action
+	ev2.pressed = false
+	Input.parse_input_event(ev2)
+	_check("interactuar junto al tanque -> holder = jugador", hose.get("holder") == p)
+	_check("con la manguera el especial es el chorro", (cc.get("special_override") as Callable).is_valid())
+	# regar gasta agua y después se recarga sola
+	var w0 := float(tank.get("water"))
+	hose.call("spray", 1.0, Vector2.LEFT)
+	await _wait(1.1)
+	var w1 := float(tank.get("water"))
+	_check("regar baja el agua (%.2f -> %.2f)" % [w0, w1], w1 < w0 - 0.05)
+	await _wait(1.0)
+	_check("sin regar se recarga (%.2f -> %.2f)" % [w1, float(tank.get("water"))], float(tank.get("water")) > w1 + 0.05)
+	# regar el cantero del núcleo lo expone (aturdido)
+	boss.set("_cd", 99.0)
+	await _wait_state(boss, ["idle"], 8.0)
+	boss.set("_move_t", 99.0)
+	var bed: Node = boss.get("beds")[int(boss.get("core_bed"))]
+	var spot: Vector2 = (bed.get("rect") as Rect2).get_center()
+	var side := 1.0 if spot.x < (tank_at.x) else -1.0
+	var want := spot + Vector2(-side * 90.0, 30.0)
+	if want.distance_to(tank_at) <= float(hose.get("MAX_LEN")) - 10.0:
+		p.global_position = want
+	else:
+		# cantero lejos del tanque: se usa el más cercano al tanque
+		var best := 0
+		for i in boss.get("beds").size():
+			if (boss.get("beds")[i].get("rect") as Rect2).get_center().distance_to(tank_at) < (boss.get("beds")[best].get("rect") as Rect2).get_center().distance_to(tank_at):
+				best = i
+		boss.call("move_core", best)
+		await _wait_state(boss, ["idle"], 8.0)
+		boss.set("_cd", 99.0)
+		boss.set("_move_t", 99.0)
+		bed = boss.get("beds")[best]
+		spot = (bed.get("rect") as Rect2).get_center()
+		p.global_position = spot + Vector2(90.0, 30.0)
+	hose.call("spray", 0.8, (spot - p.global_position).normalized())
+	var ex := false
+	var tt := 0.0
+	while tt < 1.2:
+		if bool(boss.get("core").get("exposed")):
+			ex = true
+			break
+		await _wait(0.05)
+		tt += 0.05
+	_check("regar el cantero del núcleo lo expone (aturdido)", ex and str(boss.get("state")) == "dazed")
+	await _wait(0.3)
+	await _shot("rootkit_t4_exposed")
+	hose.call("spray", 0.0, Vector2.ZERO)
+	await _wait_state(boss, ["idle"], 6.0)
+	boss.set("_cd", 99.0)
+	# regar la tierra: se moja y brillan las raíces hacia el núcleo
+	# de costado, debajo del núcleo: el rastro de raíces sube hacia él al lado del chorro
+	var cp: Vector2 = boss.get("core").get("pos")
+	p.global_position = Vector2(cp.x + 80.0, cp.y + 120.0)
+	if p.global_position.distance_to(tank_at) > float(hose.get("MAX_LEN")) - 20.0:
+		p.global_position = tank_at + Vector2(-260, -60)
+	hose.call("spray", 1.2, Vector2.LEFT)
+	await _wait(0.9)
+	_check("regar la tierra deja raíces brillando", get_tree().get_nodes_in_group("rootkit_glow").size() > 0)
+	await _shot("rootkit_t4_spray")
+	await _wait(0.5)
+	# alejarse más que MAX_LEN suelta la manguera; el especial vuelve a ser la técnica
+	p.global_position = tank_at + Vector2(-float(hose.get("MAX_LEN")) - 40.0, -40)
+	await _wait(0.3)
+	_check("pasar MAX_LEN suelta la manguera", hose.get("holder") == null)
+	_check("al soltarla el especial vuelve a ser la técnica", not (cc.get("special_override") as Callable).is_valid())
+
+
+## Cooperativo: uno a la vez; si el que la tiene cae, se suelta y el otro la puede agarrar.
+func _coop_checks() -> void:
+	GameState.setup_coop(true, -1, 0)
+	ArenaScript.boss_kind = "rootkit"
+	ArenaScript.story = false
+	ArenaScript.retry = true
+	get_tree().change_scene_to_file("res://scenes/combat/boss_test.tscn")
+	await _wait(0.5)
+	var arena := await _wait_scene("res://scenes/combat/boss_test.tscn", 10.0)
+	if arena == null:
+		_check("coop: arena carga", false)
+		return
+	var boss: Node = arena.get("boss")
+	await _wait_state(boss, ["idle"], 25.0)
+	boss.call("pause_ai")
+	var players: Array = arena.get("players")
+	_check("coop: 2 jugadores", players.size() == 2)
+	if players.size() < 2:
+		return
+	var hose: Node = boss.get("hose")
+	var p1: Node2D = players[0]
+	var p2: Node2D = players[1]
+	var fa: Vector2 = boss.get("tank").call("faucet")
+	p1.global_position = fa + Vector2(-60, 10)
+	p2.global_position = fa + Vector2(-70, -30)
+	await _wait(0.1)
+	hose.call("grab", p1)
+	hose.call("grab", p2)
+	_check("coop: el P2 no la agarra mientras la tiene el P1", hose.get("holder") == p1)
+	p1.set("invulnerable", false)
+	var guard := 0
+	while not bool(p1.get("coop_ko")) and guard < 20:
+		p1.call("take_hit", 3, p1.global_position + Vector2(30, 0), true)
+		p1.set("_iframes_left", 0.0)
+		await _wait(0.05)
+		guard += 1
+	await _wait(0.2)
+	_check("coop: el P1 cae (KO) y la manguera se suelta", bool(p1.get("coop_ko")) and hose.get("holder") == null)
+	hose.call("grab", p2)
+	_check("coop: ahora la agarra el P2", hose.get("holder") == p2)
+	GameState.setup_coop(false)
 
 
 func _finish() -> void:

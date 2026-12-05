@@ -1083,7 +1083,7 @@ class Phishing extends Base:
 		K.text(self, Vector2(wx + 40, r.position.y + 29), ("-15 %% velocidad" if wl > 0.3 else "%d %%" % int(wl * 100.0)), 10, Color(1, 0.8, 0.5) if wl > 0.3 else Color(0.8, 0.9, 1.0), Color(0, 0, 0, 0))
 
 # --- Historia 3 · ROOTKIT: la planta del invernadero con el núcleo bajo tierra --------------
-## Por ahora solo el tema (color y nombres de fase); el panel del tanque de agua (_mech) llega con la manguera.
+## Panel: fase, nivel del tanque de agua y los 6 canteros (sano / infectado).
 class Rootkit extends Base:
 	func _theme() -> void:
 		title = "ROOTKIT"
@@ -1102,3 +1102,39 @@ class Rootkit extends Base:
 			phase_names = []
 			for i in 3:
 				phase_names.append(str(boss.call("phase_title", i)))
+	func _mech(r: Rect2) -> void:
+		if not alive():
+			return
+		var x := r.position.x + 6.0
+		var green := Color("7be35a")
+		var water := Color(0.4, 0.8, 1.0)
+		# fase
+		var box := Rect2(x, r.position.y + 3, 150, r.size.y - 6)
+		draw_rect(box, Color(0.05, 0.1, 0.04))
+		draw_rect(box, green, false, 1.5)
+		K.text(self, box.position + Vector2(0, 19), "FASE %d · %s" % [phase, str(boss.call("phase_title", phase - 1))], 11, Color.WHITE, Color(0, 0, 0, 0.6), HORIZONTAL_ALIGNMENT_CENTER, box.size.x)
+		# tanque
+		var tx := box.end.x + 14.0
+		var tank: Node = boss.get("tank")
+		var lvl := clampf(float(tank.get("water")), 0.0, 1.0) if tank and is_instance_valid(tank) else 0.0
+		K.text(self, Vector2(tx, r.position.y + 13), "AGUA", 10, Color(0.7, 0.9, 1.0), Color(0, 0, 0, 0))
+		var wb := Rect2(tx + 40, r.position.y + 6, 150, 10)
+		draw_rect(wb, Color(0.03, 0.06, 0.09))
+		draw_rect(Rect2(wb.position, Vector2(wb.size.x * lvl, wb.size.y)), water if lvl > 0.15 else Color(1, 0.45, 0.35))
+		draw_rect(wb, Color(0.7, 0.85, 0.95), false, 1.0)
+		var hose: Node = boss.get("hose")
+		var held := hose != null and is_instance_valid(hose) and hose.get("holder") != null
+		K.text(self, Vector2(tx + 40, r.position.y + 29), ("regando" if held and bool(tank.get("spraying")) else ("manguera en uso" if held else "manguera libre")), 10, Color(0.8, 0.9, 1.0), Color(0, 0, 0, 0))
+		# canteros
+		var bx0 := wb.end.x + 18.0
+		K.text(self, Vector2(bx0, r.position.y + 13), "CANTEROS", 10, Color(0.75, 0.95, 0.7), Color(0, 0, 0, 0))
+		var beds: Array = boss.get("beds")
+		for i in beds.size():
+			var b: Node = beds[i]
+			if not is_instance_valid(b):
+				continue
+			var inf := bool(b.get("infected"))
+			var ic := Rect2(bx0 + 70 + i * 22, r.position.y + 6, 18, r.size.y - 12)
+			draw_rect(ic, Color(0.42, 0.24, 0.1))
+			draw_rect(Rect2(ic.position + Vector2(2, 2), Vector2(ic.size.x - 4, ic.size.y * 0.5)), Color(0.6, 0.25, 0.75) if inf else green)
+			draw_rect(ic, Color(1, 0.4, 0.4) if inf else Color(0.85, 0.95, 0.8), false, 1.0)

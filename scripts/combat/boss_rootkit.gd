@@ -10,7 +10,9 @@ extends CharacterBody2D
 ## Fase 1 (Task 3): el NÚCLEO viaja bajo tierra entre los 6 canteros pintados del fondo; el brote sale en el
 ## cantero del núcleo, ataca (latigazo, semillas, emboscada) y se hunde. Bajo tierra solo se ve la pista:
 ## grietas que tiemblan sobre el camino y el cantero que "respira". El brote recibe el 25 % del daño; el
-## núcleo expuesto (al final del latigazo y la emboscada; el agua llega en la Task 4), el 100 %.
+## núcleo expuesto (al final del latigazo y la emboscada, o regando su cantero), el 100 %.
+## Riego (Task 4): la manguera del tanque (abajo a la derecha) reemplaza el especial (K) por un chorro;
+## la tierra mojada muestra raíces brillando hacia el núcleo; regar su cantero lo expone aturdido 3 s.
 ## Sin class_name: cargar con preload.
 
 const GameFeel := preload("res://scripts/combat/game_feel.gd")
@@ -55,6 +57,10 @@ const MOVE_EVERY := [4.0, 7.0]
 ## Al final del latigazo y la emboscada el núcleo queda afuera este tiempo (Review Focus 1).
 const EXPOSE_AFTER := 1.5
 const HINT := "Lo que ves no es todo: riega la tierra para ver qué hay debajo."
+## Regar el cantero del núcleo lo deja afuera y aturdido este tiempo.
+const WATER_EXPOSE := 3.0
+## Largo máximo del rastro de raíces brillantes hacia el núcleo.
+const GLOW_REACH := 240.0
 ## Alcance del latigazo: hacia donde mira, hasta WHIP_REACH px y WHIP_BAND px arriba/abajo.
 const WHIP_REACH := 230.0
 const WHIP_BAND := 60.0
@@ -71,8 +77,8 @@ var core: Fx.Core = null
 var beds: Array = []
 ## Cantero bajo el que está el núcleo (y donde sale el brote).
 var core_bed: int = 0
-var tank: Node2D = null
-var hose: Node2D = null
+var tank: Fx.Tank = null
+var hose: Fx.Hose = null
 var final_victory: bool = false
 var tank_open: bool = false   ## (el HUD común y la arena lo leen; este jefe no lo usa)
 var enraged: bool = false     ## (el HUD común lo lee; este jefe no tiene furia)
@@ -89,6 +95,8 @@ var _hurt_shape: CollisionShape2D
 var _body_shape: CollisionShape2D
 var _move_t := 5.0
 var _hinted := false          ## ya salió la línea del sistema de la primera vez bajo tierra
+var _water_dazed := false     ## la exposición actual la causó el agua (estado "dazed")
+var _glow_cd := 0.0
 
 
 func _ready() -> void:
@@ -135,6 +143,15 @@ func _spawn_props() -> void:
 			b.setup(i, arena_rect)
 			parent.add_child(b)
 			beds.append(b)
+	if not is_instance_valid(tank):
+		tank = Fx.Tank.new()
+		tank.setup(arena_rect)
+		parent.add_child(tank)
+	if not is_instance_valid(hose):
+		hose = Fx.Hose.new()
+		hose.tank = tank
+		hose.boss = self
+		parent.add_child(hose)
 	if not is_instance_valid(core):
 		core = Fx.Core.new()
 		core.beds = beds
@@ -171,6 +188,7 @@ func music_variant(_part: String) -> String:
 
 func _physics_process(delta: float) -> void:
 	_t += delta
+	_glow_cd = maxf(0.0, _glow_cd - delta)
 	if _player_ok():
 		z_index = 3 if _player_feet().y < global_position.y else 1
 		var dx := _player_feet().x - global_position.x
@@ -294,13 +312,15 @@ func _on_core_exposed(on: bool) -> void:
 		return
 	if on:
 		_tok += 1
-		state = "exposed"
+		state = "dazed" if _water_dazed else "exposed"
 		body.mood = 0
 		global_position = core.pos
 		_set_buried(true)
 		_body_shape.set_deferred("disabled", false)
 		_say("¡NÚCLEO EXPUESTO!", Color(0.6, 1.0, 1.0), 1.0)
-	elif state == "exposed":
+	elif state in ["exposed", "dazed"]:
+		_water_dazed = false
+		core.dazed = false
 		# vuelve a esconderse: si quedó fuera de un cantero (emboscada), se va al más cercano
 		var near := _nearest_bed(core.pos)
 		if (beds[near].rect as Rect2).grow(10.0).has_point(core.pos):
@@ -322,6 +342,59 @@ func _nearest_bed(p: Vector2) -> int:
 			bd = d
 			best = i
 	return best
+
+
+# --- Riego -------------------------------------------------------------------------
+
+## El chorro de la manguera llega a `tip` (la manguera lo llama cada 0,12 s mientras riega).
+## Un mismo chorro puede limpiar un cantero infectado Y exponer el núcleo que está debajo (Review Focus 3).
+func water_hit(tip: Vector2, _from: Vector2 = Vector2.ZERO, _aim: Vector2 = Vector2.ZERO) -> void:
+	if state in ["intro", "transition", "dead", "paused", "final"] or not is_instance_valid(core):
+		return
+	var hit_bed := -1
+	for i in beds.size():
+		if (beds[i].rect as Rect2).grow(16.0).has_point(tip):
+			hit_bed = i
+			break
+	if hit_bed >= 0 and bool(beds[hit_bed].infected):
+		beds[hit_bed].clean()
+		_splash(tip)
+	var ambushing := state == "attack" and not body.visible
+	if hit_bed == core_bed and not core.moving and not core.exposed and not ambushing and state in ["idle", "attack", "burrowed"]:
+		_water_expose()
+		_splash(tip)
+		return
+	# tierra: se moja y las raíces brillan hacia donde está el núcleo
+	if _glow_cd <= 0.0 and not core.exposed:
+		_glow_cd = 0.3
+		var g := Fx.RootGlow.new()
+		var to := core.pos - tip
+		g.toward = to.normalized() if to.length() > 1.0 else Vector2.ZERO
+		g.reach = minf(to.length(), GLOW_REACH)
+		get_parent().add_child(g)
+		g.global_position = tip
+
+
+## Regaron su cantero: el núcleo sale a la superficie aturdido (el brote se esconde).
+func _water_expose() -> void:
+	_tok += 1
+	for tw in _tweens:
+		if tw and tw.is_valid():
+			tw.kill()
+	_tweens.clear()
+	if body.visible:
+		core.pos = global_position
+	core.face = body.face
+	core.dazed = true
+	_water_dazed = true
+	core.expose(WATER_EXPOSE)
+
+
+func _splash(at: Vector2) -> void:
+	var sp := Fx.Splash.new()
+	get_parent().add_child(sp)
+	sp.global_position = at
+	GameFeel.dust(get_parent(), at, 6, Vector2(0, -40), 4.0, Vector2(24, 8))
 
 
 ## Línea del sistema de la primera vez bajo tierra (se salta con ataque o se cierra sola).
@@ -637,6 +710,8 @@ func begin_fight() -> void:
 
 func pause_ai() -> void:
 	_interrupt()
+	if is_instance_valid(hose):
+		hose.drop()
 	if state != "dead":
 		state = "paused"
 
@@ -650,5 +725,7 @@ func _die() -> void:
 		core.hide_now()
 		_set_breath_off()
 	remove_from_group("enemies")
+	if is_instance_valid(hose):
+		hose.drop()
 	_clear_world()
 	defeated.emit()

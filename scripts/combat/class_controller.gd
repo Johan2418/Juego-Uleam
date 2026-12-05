@@ -80,6 +80,8 @@ var _action_token: int = 0
 
 ## Técnicas equipadas (techniques.gd): "" = la de serie de la clase.
 var tech: Dictionary = {"combo": "", "special": "", "ultimate": ""}
+## Si es válido, K llama a esto en vez de la técnica de la clase (ROOTKIT: el chorro de la manguera).
+var special_override: Callable = Callable()
 var _cur_kind: String = ""
 var _parasite_used: bool = false
 var _echo_used: bool = false
@@ -199,6 +201,9 @@ func special_cooldown_left() -> float:
 
 func try_secondary_pressed() -> void:
 	if busy or guarding:
+		return
+	if special_override.is_valid():
+		special_override.call()
 		return
 	if _now() < special_ready_at:
 		return
