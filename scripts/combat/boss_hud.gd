@@ -25,6 +25,7 @@ static func make(kind: String, boss: Node) -> Control:
 		"sudo": p = Sudo.new()
 		"leak": p = Leak.new()
 		"phishing": p = Phishing.new()
+		"rootkit": p = Rootkit.new()
 		_: p = Deadbeef.new()
 	p.boss = boss
 	p.position = Vector2((1280.0 - W) * 0.5, 6)
@@ -1080,3 +1081,24 @@ class Phishing extends Base:
 		draw_rect(Rect2(wb.position.x + wb.size.x * 0.3 - 1, wb.position.y - 2, 2, wb.size.y + 4), Color(1, 0.8, 0.4))
 		draw_rect(wb, Color(0.7, 0.85, 0.95), false, 1.0)
 		K.text(self, Vector2(wx + 40, r.position.y + 29), ("-15 %% velocidad" if wl > 0.3 else "%d %%" % int(wl * 100.0)), 10, Color(1, 0.8, 0.5) if wl > 0.3 else Color(0.8, 0.9, 1.0), Color(0, 0, 0, 0))
+
+# --- Historia 3 · ROOTKIT: la planta del invernadero con el núcleo bajo tierra --------------
+## Por ahora solo el tema (color y nombres de fase); el panel del tanque de agua (_mech) llega con la manguera.
+class Rootkit extends Base:
+	func _theme() -> void:
+		title = "ROOTKIT"
+		bar_label = "RAÍZ"
+		enraged_name = "ROOT"
+		c_frame = Color(0.08, 0.13, 0.07)
+		c_light = Color(0.42, 0.62, 0.34)
+		c_dark = Color(0.02, 0.04, 0.02)
+		c_accent = Color("7be35a")
+		c_fill = Color(0.42, 0.78, 0.3)
+		c_fill_hi = Color(0.78, 1.0, 0.6)
+		c_back = Color(0.04, 0.06, 0.03)
+		c_mech = Color(0.03, 0.05, 0.02, 0.96)
+		if alive():
+			c_accent = boss.call("accent")
+			phase_names = []
+			for i in 3:
+				phase_names.append(str(boss.call("phase_title", i)))

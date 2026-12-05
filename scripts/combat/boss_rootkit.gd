@@ -1,0 +1,392 @@
+extends CharacterBody2D
+## Boss de la Historia nº 3: ROOTKIT (Invernadero, Agropecuaria).
+## Una planta del invernadero que la corrupción del servidor convirtió en un rootkit vivo: lo que se ve
+## (el brote) es solo la superficie; el núcleo de verdad vive bajo la tierra y manda desde ahí.
+## Pone a prueba la BÚSQUEDA (regar para encontrar lo escondido).
+## Diseño: docs/superpowers/specs/2026-12-04-boss-rootkit-design.md
+##
+## Fases: 1 USER (brote, núcleo escondido) · 2 ADMIN (florece e infecta los cultivos) ·
+##        3 ROOT (la planta entera toma el invernadero). Núcleo, manguera, tanque, canteros y el final
+##        bajo tierra llegan en las tareas siguientes; esto es el esqueleto: el brote se mece, da
+##        latigazos, recibe daño (25 % en el brote), cambia de fase y muere.
+## Sin class_name: cargar con preload.
+
+const GameFeel := preload("res://scripts/combat/game_feel.gd")
+const CoopBoss := preload("res://scripts/combat/coop_boss.gd")
+const BossFx := preload("res://scripts/combat/boss_fx.gd")
+const Fx := preload("res://scripts/combat/boss_rootkit_fx.gd")
+
+signal hp_changed(hp: int, max_hp: int)
+signal phase_changed(phase: int, title: String)
+signal stunned
+signal staggered
+signal intro_finished
+signal defeated
+
+const MAX_HP := 130
+const PHASE_AT := [0.66, 0.33]
+## Daño que recibe el brote (el núcleo expuesto recibe el 100 %).
+const SPROUT_MULT := 0.25
+const PHASE_NAMES := ["USER", "ADMIN", "ROOT"]
+const ACCENT := Color("7be35a")
+const PAUSE := [1.3, 1.1, 0.9]
+const POISE := [10, 13, 16]
+const CENTER := Vector2(0, -80)
+
+const NAMES := {"whip": "LATIGAZO"}
+## Pose del sprite al soltar cada ataque (boss_rootkit_<pose>).
+const ATK_POSE := {"whip": "whip_0"}
+const WIND_POSE := {"whip": "wind_0"}
+const WHIP_DMG := 2
+## Alcance del latigazo: hacia donde mira, hasta WHIP_REACH px y WHIP_BAND px arriba/abajo.
+const WHIP_REACH := 230.0
+const WHIP_BAND := 60.0
+
+var hp: int = MAX_HP
+var phase: int = 1
+## intro | idle | attack | burrowed | exposed | transition | dazed | stunned | paused | final | dead
+var state: String = "intro"
+var arena_rect: Rect2 = Rect2(-520, -330, 1040, 660)
+var player: CharacterBody2D
+var body: Fx.Body
+## Núcleo bajo tierra, canteros, tanque de agua y manguera (llegan en las tareas 3–5).
+var core: Node2D = null
+var beds: Array = []
+var tank: Node2D = null
+var hose: Node2D = null
+var final_victory: bool = false
+var tank_open: bool = false   ## (el HUD común y la arena lo leen; este jefe no lo usa)
+var enraged: bool = false     ## (el HUD común lo lee; este jefe no tiene furia)
+
+var _tok := 0
+var _cd := 1.0
+var _last := ""
+var _poise := 0
+var _t := 0.0
+var _tweens: Array[Tween] = []
+var _bubble: Fx.Bubble
+var _victim: Node2D = null
+var _hurt_shape: CollisionShape2D
+
+
+func _ready() -> void:
+	add_to_group("enemies")
+	add_to_group("boss")
+	z_index = 1
+	collision_layer = 3
+	collision_mask = 1
+	motion_mode = CharacterBody2D.MOTION_MODE_FLOATING
+	var shape := CollisionShape2D.new()
+	var r := RectangleShape2D.new()
+	r.size = Vector2(60, 16)
+	shape.shape = r
+	shape.position = Vector2(0, -8)
+	add_child(shape)
+	var hurt := Area2D.new()
+	hurt.name = "Hurtbox"
+	hurt.collision_layer = 2
+	hurt.collision_mask = 0
+	hurt.monitoring = false
+	_hurt_shape = CollisionShape2D.new()
+	var hr := RectangleShape2D.new()
+	hr.size = Vector2(120, 150)
+	_hurt_shape.shape = hr
+	_hurt_shape.position = Vector2(0, -80)
+	hurt.add_child(_hurt_shape)
+	add_child(hurt)
+	GameFeel.add_shadow(self, Vector2(0, -2), Vector2(50, 10))
+	body = Fx.Body.new()
+	add_child(body)
+	_bubble = Fx.Bubble.new()
+	add_child(_bubble)
+
+
+func set_player(p: CharacterBody2D) -> void:
+	player = p
+
+
+func lock_point() -> Vector2:
+	return global_position + CENTER * body.draw_scale()
+
+
+func accent() -> Color:
+	return ACCENT
+
+
+func phase_title(i: int) -> String:
+	return str(PHASE_NAMES[clampi(i, 0, PHASE_NAMES.size() - 1)])
+
+
+## Sin variantes de música todavía: "" = el loop normal (rootkit_p<fase>.ogg si existe).
+func music_variant(_part: String) -> String:
+	return ""
+
+
+# --- Bucle ----------------------------------------------------------------------
+
+func _physics_process(delta: float) -> void:
+	_t += delta
+	if _player_ok():
+		z_index = 3 if _player_feet().y < global_position.y else 1
+		var dx := _player_feet().x - global_position.x
+		if absf(dx) > 12.0 and state != "attack":
+			body.face = signf(dx)
+	velocity = Vector2.ZERO
+	match state:
+		"idle":
+			_cd -= delta
+			if _cd <= 0.0:
+				_choose_attack()
+
+
+func _choose_attack() -> void:
+	CoopBoss.retarget(self)
+	var pick := "whip"
+	_last = pick
+	start_attack(pick)
+
+
+## Empieza un ataque concreto: pose, nombre en pantalla y la corrutina _atk_<pick>.
+## (También lo usan las pruebas.)
+func start_attack(pick: String) -> void:
+	_tok += 1
+	state = "attack"
+	velocity = Vector2.ZERO
+	body.mood = 1
+	body.atk_pose = str(ATK_POSE.get(pick, "whip_0"))
+	body.wind_pose = str(WIND_POSE.get(pick, "wind_0"))
+	body.windup(0.3)
+	_say(str(NAMES.get(pick, pick.to_upper())), accent(), 1.0)
+	call("_atk_" + pick, _tok)
+
+
+func _end_attack(tok: int) -> void:
+	if tok != _tok:
+		return
+	state = "idle"
+	body.mood = 0
+	body.recover(0.4)
+	_cd = PAUSE[phase - 1]
+
+
+# --- Utilidades -----------------------------------------------------------------
+
+func _victims() -> Array:
+	return CoopBoss.targets(get_tree()) if is_inside_tree() else []
+
+
+func _who() -> Node2D:
+	return _victim if _victim != null else player
+
+
+func _player_ok() -> bool:
+	var w := _who()
+	return w != null and is_instance_valid(w)
+
+
+func _player_feet() -> Vector2:
+	return _who().global_position + Vector2(0, 12)
+
+
+func _core() -> Vector2:
+	return global_position + CENTER * body.draw_scale()
+
+
+func _tw(node: Object, prop: String, val: Variant, time: float) -> Tween:
+	var tw := create_tween()
+	tw.tween_property(node, prop, val, time).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_tweens.append(tw)
+	return tw
+
+
+func _wait(time: float, tok: int) -> bool:
+	await get_tree().create_timer(time).timeout
+	return tok == _tok and is_inside_tree()
+
+
+func _say(text: String, col: Color = ACCENT, time: float = 1.1) -> void:
+	if _bubble:
+		_bubble.position.y = -body.height() - 30.0
+		_bubble.show_text(text, col, time)
+
+
+func _interrupt() -> void:
+	_tok += 1
+	for tw in _tweens:
+		if tw and tw.is_valid():
+			tw.kill()
+	_tweens.clear()
+	velocity = Vector2.ZERO
+	body.pose = ""
+	visible = true
+
+
+func hurt_player(amount: int, from: Vector2, unblockable := false) -> void:
+	if not _player_ok() or state in ["dead", "paused"]:
+		return
+	_who().call("take_hit", amount, from, unblockable)
+
+
+## Ajusta la caja de golpe al tamaño de la forma actual (brote o ROOT).
+func _fit_hurtbox() -> void:
+	var k := Fx.ROOT_SCALE * 1.57 if body.root_form else 1.0
+	(_hurt_shape.shape as RectangleShape2D).size = Vector2(120, 150) * k
+	_hurt_shape.position = Vector2(0, -80) * k
+
+
+# --- Ataques ------------------------------------------------------------------------
+
+## LATIGAZO: se encoge, mira al jugador y barre hacia ese lado con la enredadera.
+func _atk_whip(tok: int) -> void:
+	if _player_ok():
+		var dx := _player_feet().x - global_position.x
+		if absf(dx) > 4.0:
+			body.face = signf(dx)
+	body.windup(0.55)
+	if not await _wait(0.55, tok):
+		return
+	body.act(0.4)
+	var reach := WHIP_REACH * body.draw_scale()
+	for v in _victims():
+		_victim = v
+		var to := _player_feet() - global_position
+		if signf(to.x) == body.face and absf(to.x) < reach and absf(to.y) < WHIP_BAND and CoopBoss.once(self, "whip%d" % tok, v):
+			hurt_player(WHIP_DMG, global_position + Vector2(0, -40), false)
+	_victim = null
+	if not await _wait(0.5, tok):
+		return
+	_end_attack(tok)
+
+
+# --- Daño y fases -------------------------------------------------------------------
+
+func take_hit(amount: int, from: Vector2) -> void:
+	if state in ["intro", "transition", "dead", "paused", "final", "burrowed"]:
+		GameFeel.flash(body, 0.06, Color(0.7, 0.9, 0.6))
+		return
+	# el brote solo es la superficie: recibe el 25 %; el núcleo expuesto, todo
+	var exposed := state == "exposed"
+	var dmg := amount if exposed else maxi(1, ceili(amount * SPROUT_MULT))
+	var toward := from - _core()
+	toward = Vector2.DOWN if toward.length() < 0.01 else toward.normalized()
+	hp = maxi(0, hp - dmg)
+	body.hurt_wobble()
+	hp_changed.emit(hp, MAX_HP)
+	GameFeel.flash(body, 0.1 + 0.02 * dmg, Color(1.0, 1.0, 1.0))
+	GameFeel.hit_stop(get_tree(), 0.03 + 0.02 * mini(dmg, 3))
+	var num := BossFx.DmgNumber.new()
+	num.text = str(dmg) + ("!" if exposed else "")
+	num.big = exposed
+	num.color = ACCENT.lightened(0.4) if exposed else Color(0.85, 0.9, 0.8)
+	get_parent().add_child(num)
+	num.global_position = _core() + toward * 50.0 + Vector2(0, -40)
+	if hp <= 0:
+		_die()
+		return
+	if _check_phase():
+		return
+	if state in ["idle", "attack"]:
+		_poise += dmg
+		if _poise >= POISE[phase - 1]:
+			_poise = 0
+			_stagger()
+
+
+func _check_phase() -> bool:
+	if phase < 3 and hp <= int(MAX_HP * PHASE_AT[phase - 1]):
+		_enter_phase(phase + 1)
+		return true
+	return false
+
+
+func _enter_phase(n: int) -> void:
+	phase = n
+	_interrupt()
+	_poise = 0
+	var tok := _tok
+	state = "transition"
+	body.mood = 2
+	if n >= 3:
+		body.root_form = true
+		_fit_hurtbox()
+	phase_changed.emit(n, phase_title(n - 1))
+	_say(phase_title(n - 1), ACCENT, 1.4)
+	if not await _wait(1.2, tok):
+		return
+	body.mood = 0
+	state = "idle"
+	_cd = 0.6
+
+
+func debug_next_phase() -> void:
+	if state in ["intro", "transition", "dead", "paused", "final"]:
+		return
+	if phase >= 3:
+		hp = 1
+		take_hit(4, global_position)
+		return
+	hp = int(MAX_HP * PHASE_AT[phase - 1])
+	hp_changed.emit(hp, MAX_HP)
+	_enter_phase(phase + 1)
+
+
+func _stagger() -> void:
+	_interrupt()
+	var tok := _tok
+	state = "stunned"
+	body.mood = 2
+	_say("ERR: PERMISO DENEGADO", Color(1, 0.6, 0.4))
+	staggered.emit()
+	if not await _wait(0.9, tok):
+		return
+	state = "idle"
+	_cd = 0.5
+	body.mood = 0
+
+
+func _clear_world() -> void:
+	for h in get_tree().get_nodes_in_group("boss_hazard"):
+		h.queue_free()
+
+
+# --- Aparición ---------------------------------------------------------------------------
+
+func start_intro(skip: bool) -> void:
+	state = "intro"
+	if skip:
+		await get_tree().create_timer(0.6).timeout
+		intro_finished.emit()
+		return
+	# brota: primero asoma la flor, luego sale a medias y al final entero
+	body.pose = "sprout_peek_0"
+	_say("> proceso oculto: rootkit.sys", Color(1, 0.4, 0.35), 1.6)
+	await get_tree().create_timer(1.0).timeout
+	body.pose = "sprout_rise_0"
+	await get_tree().create_timer(0.6).timeout
+	body.pose = ""
+	body.mood = 1
+	body.windup(0.5)
+	_say("Aquí no hay nada que ver.", ACCENT, 1.4)
+	await get_tree().create_timer(1.4).timeout
+	body.mood = 0
+	intro_finished.emit()
+
+
+func begin_fight() -> void:
+	state = "idle"
+	_cd = 1.0
+
+
+func pause_ai() -> void:
+	_interrupt()
+	if state != "dead":
+		state = "paused"
+
+
+func _die() -> void:
+	_interrupt()
+	state = "dead"
+	body.pose = "wither_1"
+	remove_from_group("enemies")
+	_clear_world()
+	defeated.emit()

@@ -16,6 +16,7 @@ const ACCENT := {
 	"syntax": Color(0.45, 0.9, 0.55), "stack": Color(1.0, 0.6, 0.15), "judge": Color(0.9, 0.3, 0.3),
 	"tex": Color(1.0, 0.3, 1.0), "kp": Color(1.0, 0.65, 0.2), "sudo": Color(0.3, 0.9, 0.6),
 	"leak": Color(0.8, 0.86, 0.95), "phishing": Color("4fe3f0"),
+	"rootkit": Color("7be35a"),
 }
 ## Multijugador: segundos que el compañero tiene que quedarse al lado para levantar a un caído.
 const REVIVE_TIME := 2.0
@@ -104,6 +105,15 @@ const BOSSES := {
 		"win": "> ENLACE BLOQUEADO",
 		"floor": "lab",
 	},
+	## Historia, boss nº 3 (Invernadero, Agropecuaria). Se pelea desde fcvt_interior.gd.
+	"rootkit": {
+		"script": "res://scripts/combat/boss_rootkit.gd",
+		"name": "ROOTKIT",
+		## Los nombres de las fases (USER, ADMIN, ROOT) los da boss_rootkit.gd phase_title().
+		"title": ["> ALERTA: ROOTKIT", "Lo que no ves es lo que manda", "Agropecuaria · Invernadero"],
+		"win": "> INTEGRIDAD RESTAURADA",
+		"floor": "invernadero",
+	},
 }
 
 ## Boss de esta arena ("deadbeef", "bsod", "div0", "syntax", "stack", "judge", "tex", "kp" o "sudo").
@@ -115,7 +125,7 @@ const ARENA := Rect2(-520, -330, 1040, 660)
 ## Música de cada boss: <boss>_p1/_p2/_p3 (una por fase, cada vez más intensa), _win al vencerlo y lose.ogg al perder.
 ## Generada por tools/boss_music.py. La fase 1 trae una intro de 2 compases y hace loop desde aquí (segundos).
 const MUSIC_DIR := "res://assets/audio/bosses/"
-const MUSIC_INTRO := {"deadbeef": 3.2, "bsod": 4.0, "div0": 3.75, "syntax": 3.8095, "stack": 3.3333, "judge": 4.0678, "tex": 2.4, "kp": 3.2877, "sudo": 3.4783, "leak": 3.3333, "phishing": 4.8}
+const MUSIC_INTRO := {"deadbeef": 3.2, "bsod": 4.0, "div0": 3.75, "syntax": 3.8095, "stack": 3.3333, "judge": 4.0678, "tex": 2.4, "kp": 3.2877, "sudo": 3.4783, "leak": 3.3333, "phishing": 4.8, "rootkit": 0.0}
 const MUSIC_DB := -6.0
 const WALL := 40.0
 
@@ -656,7 +666,7 @@ func _on_stunned() -> void:
 const CRIT_DMG := 3
 ## Distancia a la que el golpe crítico deja al personaje del centro de cada boss (tamaño del boss).
 const CRIT_RADIUS := {"deadbeef": 125.0, "bsod": 105.0, "div0": 115.0, "syntax": 100.0, "stack": 135.0,
-	"judge": 115.0, "tex": 100.0, "kp": 110.0, "sudo": 62.0, "leak": 85.0, "phishing": 95.0}
+	"judge": 115.0, "tex": 100.0, "kp": 110.0, "sudo": 62.0, "leak": 85.0, "phishing": 95.0, "rootkit": 90.0}
 var _crit_busy := false
 
 
@@ -847,6 +857,7 @@ const TIPS := {
 	"sudo": "aprende sus tres fases; en el ASTRA, el QTE no perdona.",
 	"leak": "golpea un extintor de CO2 cuando esté cerca: congelado recibe doble daño y, si le pegas fuerte, se hace añicos. Pisa sus gotas antes de que vuelvan a él.",
 	"phishing": "desconfía de lo que titila raro o tiene la sombra de un anzuelo debajo. Golpea una pecera: la luz deshace los señuelos y lo encandila.",
+	"rootkit": "lo que ves es solo el brote: riega la tierra con la manguera para encontrar el núcleo y exponerlo. El núcleo expuesto recibe el daño completo.",
 }
 
 
@@ -957,7 +968,7 @@ func _story_victory_phishing(rank: String, secs: int) -> void:
 
 ## "R reintentar · Esc volver" o "Start reintentar · Select volver" según el control.
 func _end_keys(word: String) -> String:
-	return "%s %s  ·  %s %s" % [GameState.btn("retry"), word, GameState.btn("back"), ("volver al laboratorio" if boss_kind in ["leak", "phishing"] else "volver al coliseo") if story else "volver al salón"]
+	return "%s %s  ·  %s %s" % [GameState.btn("retry"), word, GameState.btn("back"), ("volver al laboratorio" if boss_kind in ["leak", "phishing"] else ("volver al invernadero" if boss_kind == "rootkit" else "volver al coliseo")) if story else "volver al salón"]
 
 
 ## Piso de invernadero/laboratorio (provisional).
