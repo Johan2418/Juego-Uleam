@@ -7,6 +7,8 @@ const ArenaScript := preload("res://scripts/combat/boss_arena.gd")
 const Interior := preload("res://scripts/story/fcvt_interior.gd")
 const Dialogue := preload("res://scripts/story/dialogue.gd")
 const Epic := preload("res://scripts/combat/epic_fx.gd")
+const SaveGuard := preload("res://ztest/save_guard.gd")
+var _guard := {}
 var capture := false
 var _frame := 0
 var _cap := 0
@@ -73,8 +75,8 @@ func _god(arena: Node) -> void:
 
 
 func _run() -> void:
+	_guard = SaveGuard.take()  # no depende de la partida real; se devuelve intacta en _finish
 	GameState.mode = "story"
-	GameState.story.erase("story")
 	Dialogue.auto_choice = 0
 	# --- lab de cómputo: entrar y acercarse al frente del aula
 	Interior.room_id = "lab_comp"
@@ -222,4 +224,5 @@ func _run() -> void:
 func _finish() -> void:
 	var ok := _res.count(true)
 	print("RESULTADO %d/%d" % [ok, _res.size()])
+	SaveGuard.give_back(_guard)
 	get_tree().quit()

@@ -10,6 +10,8 @@ var capture := false
 var _frame := 0
 var _cap := 0
 var _res: Array = []
+const SaveGuard := preload("res://ztest/save_guard.gd")
+var _guard := {}
 
 
 func _ready() -> void:
@@ -82,6 +84,7 @@ func _shot(name: String) -> void:
 
 
 func _run() -> void:
+	_guard = SaveGuard.take()  # no depende de la partida real; se devuelve intacta en _finish
 	Dialogue.auto_choice = 0
 	# --- arena con el jefe (fuera de la historia: la victoria no se guarda en esta prueba)
 	ArenaScript.boss_kind = "rootkit"
@@ -460,4 +463,5 @@ func _coop_checks() -> void:
 func _finish() -> void:
 	var ok := _res.count(true)
 	print("RESULTADO %d/%d" % [ok, _res.size()])
+	SaveGuard.give_back(_guard)
 	get_tree().quit()
