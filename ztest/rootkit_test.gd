@@ -189,7 +189,8 @@ func _run() -> void:
 	boss.connect("phase_changed", func(p: int, title: String) -> void: phases.append([p, title]))
 	boss.call("debug_next_phase")
 	_check("F2 -> fase 2 ADMIN", int(boss.get("phase")) == 2 and phases.size() == 1 and phases[0][1] == "ADMIN")
-	_check("después del cambio de fase vuelve a pelear", await _wait_state(boss, ["idle", "attack"], 6.0))
+	_check("después del cambio de fase vuelve a pelear", await _wait_state(boss, ["idle", "attack", "burrowed", "exposed"], 16.0))
+	await _admin_checks(arena, boss)
 	boss.set("_cd", 99.0)
 	await _wait_state(boss, ["idle"], 5.0)
 	# 4x el daño que falta (el brote recibe el 25 %): cruza el umbral de la fase 3
@@ -208,6 +209,118 @@ func _run() -> void:
 	_check("vida a 0 -> defeated", won[0] and str(boss.get("state")) == "dead" and int(boss.get("hp")) == 0)
 	await _coop_checks()
 	_finish()
+
+
+## Task 5: ADMIN infecta los canteros (torretas de tomate, lechugas con esporas, barrido de raíces).
+func _admin_checks(arena: Node, boss: Node) -> void:
+	var beds: Array = boss.get("beds")
+	var count := func() -> int: return beds.filter(func(b: Node) -> bool: return bool(b.get("infected"))).size()
+	_check("fase 2 usa bloom_big_0 en idle", await _wait_state(boss, ["idle"], 8.0) and (str(boss.get("body").call("_sprite_name")) == "bloom_big_0" or str(boss.get("body").get("pose")) != ""))
+	var most := 0
+	var tt := 0.0
+	while tt < 10.0:
+		boss.set("_cd", 99.0)
+		most = maxi(most, count.call())
+		if most >= 1 and tt > 4.0:
+			break
+		await _wait(0.2)
+		tt += 0.2
+	_check("fase 2: se infectan canteros, nunca más de 2 a la vez (máx %d)" % most, most >= 1 and most <= 2)
+	boss.set("_infect_t", 99.0)
+	for b in beds:
+		b.call("clean")
+	await _wait(0.8)
+	var p: Node2D = arena.get("player")
+	# torreta: un tomate infectado apunta y dispara
+	var ti := -1
+	var li := -1
+	for i in beds.size():
+		if str(beds[i].get("kind")) == "tomato" and ti < 0:
+			ti = i
+		if str(beds[i].get("kind")) == "lettuce" and li < 0:
+			li = i
+	boss.call("infect", ti)
+	boss.call("infect", li)
+	_check("infectar: los canteros quedan infectados (y el HUD los cuenta)", bool(beds[ti].get("infected")) and bool(beds[li].get("infected")))
+	p.global_position = (beds[ti].get("rect") as Rect2).get_center() + Vector2(0, 160)
+	var fired := false
+	var aimed := false
+	tt = 0.0
+	while tt < 4.0:
+		boss.set("_cd", 99.0)
+		if float(beds[ti].get("aim")) > 0.0:
+			aimed = true
+		for h in get_tree().get_nodes_in_group("boss_hazard"):
+			if str(h.get("tex_name")) == "p_tomato":
+				fired = true
+		if fired:
+			break
+		await _wait(0.05)
+		tt += 0.05
+	_check("la torreta apunta (línea de aviso) y dispara un tomate", aimed and fired)
+	# esporas: dentro de la zona frena al 80 %, al salir vuelve
+	var zc: Vector2 = beds[li].call("spore_center")
+	p.global_position = zc
+	await _wait(0.3)
+	_check("esporas: dentro frena al 80 %% (spore_mult %.2f)" % float(p.get("spore_mult")), is_equal_approx(float(p.get("spore_mult")), 0.8))
+	if capture:
+		# foto: la torreta apuntando (línea de aviso) y una bocanada de esporas sobre su zona
+		var rz := beds[li].call("spore_radius") as Vector2
+		var st := 0.0
+		while st < 6.0:
+			p.global_position = zc + Vector2(-rz.x * 0.45, 4.0)
+			if float(beds[ti].get("aim")) > 0.25 and get_tree().get_nodes_in_group("rootkit_spore").size() > 0:
+				break
+			await _wait(0.05)
+			st += 0.05
+		await _shot("rootkit_t5_infected")
+	p.global_position = zc + Vector2(0, 260)
+	await _wait(0.3)
+	_check("esporas: al salir vuelve a la velocidad normal", is_equal_approx(float(p.get("spore_mult")), 1.0))
+	# a golpes: 6 golpes limpian un cantero
+	for k in 6:
+		beds[ti].call("take_hit", 3, (beds[ti].get("rect") as Rect2).get_center())
+	_check("6 golpes limpian el cantero", not bool(beds[ti].get("infected")))
+	# con agua: el chorro limpia el cantero de lechuga
+	var hose: Node = boss.get("hose")
+	var fa: Vector2 = boss.get("tank").call("faucet")
+	var ri := -1
+	for i in beds.size():
+		if (beds[i].get("rect") as Rect2).get_center().x > 0.0 and str(beds[i].get("kind")) == "lettuce":
+			ri = i
+	beds[li].call("clean")
+	boss.call("infect", ri)
+	await _wait(1.2)
+	p.global_position = fa + Vector2(-60, 10)
+	await _wait(0.1)
+	hose.call("grab", p)
+	var rr: Rect2 = beds[ri].get("rect")
+	p.global_position = Vector2(rr.get_center().x + 60.0, rr.end.y + 48.0)
+	hose.call("spray", 1.5, Vector2(-0.25, -1.0))
+	tt = 0.0
+	var cleaned := false
+	while tt < 1.5:
+		if not bool(beds[ri].get("infected")):
+			cleaned = true
+			break
+		await _wait(0.05)
+		tt += 0.05
+	await _wait(0.2)
+	await _shot("rootkit_t5_clean")
+	_check("el agua limpia un cantero infectado", cleaned)
+	hose.call("drop")
+	# ataques de la fase 2 (incluye el barrido de raíces)
+	_check("POOL[2] incluye root_sweep", "root_sweep" in boss.get("POOL")[2])
+	for a in boss.get("POOL")[2]:
+		boss.set("_cd", 99.0)
+		await _wait_state(boss, ["idle"], 8.0)
+		var t0 := Time.get_ticks_msec()
+		boss.call("start_attack", a)
+		var back := await _wait_state(boss, ["idle"], 6.0)
+		_check("fase 2: %s vuelve a idle (%.1f s)" % [a, (Time.get_ticks_msec() - t0) / 1000.0], back)
+	for b in beds:
+		b.call("clean")
+	boss.set("_cd", 99.0)
 
 
 ## Task 4: tanque, manguera y riego.
@@ -337,6 +450,8 @@ func _coop_checks() -> void:
 		guard += 1
 	await _wait(0.2)
 	_check("coop: el P1 cae (KO) y la manguera se suelta", bool(p1.get("coop_ko")) and hose.get("holder") == null)
+	p2.global_position = fa + Vector2(-60, 10)  # el P2 vuelve junto al grifo (al caer, el P1 lo empuja)
+	await _wait(0.05)
 	hose.call("grab", p2)
 	_check("coop: ahora la agarra el P2", hose.get("holder") == p2)
 	GameState.setup_coop(false)

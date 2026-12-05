@@ -20,6 +20,7 @@ const CoopBoss := preload("res://scripts/combat/coop_boss.gd")
 const BossFx := preload("res://scripts/combat/boss_fx.gd")
 const Fx := preload("res://scripts/combat/boss_rootkit_fx.gd")
 const Dialogue := preload("res://scripts/story/dialogue.gd")
+const Barrage := preload("res://scripts/combat/boss_barrage.gd")
 
 signal hp_changed(hp: int, max_hp: int)
 signal phase_changed(phase: int, title: String)
@@ -41,15 +42,19 @@ const CENTER := Vector2(0, -80)
 ## Ataques de cada fase (las fases 2 y 3 suman los suyos en las tareas 5 y 6).
 const POOL := {
 	1: ["whip", "seeds", "ambush"],
-	2: ["whip", "seeds", "ambush"],
+	2: ["whip", "seeds", "ambush", "root_sweep"],
 	3: ["whip", "seeds", "ambush"],
 }
-const NAMES := {"whip": "LATIGAZO", "seeds": "SEMILLAS", "ambush": "¡DE ABAJO!"}
+const NAMES := {"whip": "LATIGAZO", "seeds": "SEMILLAS", "ambush": "¡DE ABAJO!", "root_sweep": "BARRIDO"}
 ## Pose del sprite al soltar cada ataque (boss_rootkit_<pose>) y al prepararlo.
 ## (atk8: lash_0 = semillas cargando con la flor cerrada, spore_0 = sale de golpe; ver slice_rootkit_sheets.py)
-const ATK_POSE := {"whip": "whip_0", "seeds": "seed_0", "ambush": "spore_0"}
-const WIND_POSE := {"whip": "wind_0", "seeds": "lash_0", "ambush": "sprout_sink_0"}
+const ATK_POSE := {"whip": "whip_0", "seeds": "seed_0", "ambush": "spore_0", "root_sweep": "root_0"}
+const WIND_POSE := {"whip": "wind_0", "seeds": "lash_0", "ambush": "sprout_sink_0", "root_sweep": "wind_0"}
 const WHIP_DMG := 2
+const SWEEP_DMG := 2
+## Fase 2: como mucho MAX_INFECTED canteros tomados a la vez; intenta uno nuevo cada INFECT_EVERY s.
+const MAX_INFECTED := 2
+const INFECT_EVERY := 3.5
 const SEED_DMG := 1
 const AMBUSH_DMG := 2
 ## Segundos entre mudanzas del núcleo (mientras el brote está afuera).
@@ -97,6 +102,7 @@ var _move_t := 5.0
 var _hinted := false          ## ya salió la línea del sistema de la primera vez bajo tierra
 var _water_dazed := false     ## la exposición actual la causó el agua (estado "dazed")
 var _glow_cd := 0.0
+var _infect_t := 99.0         ## fase 2+: s hasta el próximo intento de infectar un cantero
 
 
 func _ready() -> void:
@@ -140,6 +146,7 @@ func _spawn_props() -> void:
 	if beds.is_empty():
 		for i in Fx.BED_PX.size():
 			var b := Fx.Bed.new()
+			b.boss = self
 			b.setup(i, arena_rect)
 			parent.add_child(b)
 			beds.append(b)
@@ -199,6 +206,12 @@ func _physics_process(delta: float) -> void:
 		_move_t -= delta
 	if state == "burrowed" and is_instance_valid(core) and core.moving:
 		global_position = core.pos
+	_spores_tick()
+	if phase >= 2 and state in ["idle", "attack", "burrowed", "exposed", "dazed"]:
+		_infect_t -= delta
+		if _infect_t <= 0.0:
+			_infect_t = INFECT_EVERY
+			_auto_infect()
 	match state:
 		"idle":
 			if body.pose != "":
@@ -449,6 +462,66 @@ func _say(text: String, col: Color = ACCENT, time: float = 1.1) -> void:
 		_bubble.show_text(text, col, time)
 
 
+# --- Fase 2: canteros infectados ----------------------------------------------------
+
+func infected_count() -> int:
+	var n := 0
+	for b in beds:
+		if is_instance_valid(b) and bool(b.infected):
+			n += 1
+	return n
+
+
+## La red del núcleo toma el cantero `i`: las raíces entran desde el lado donde está el núcleo.
+func infect(i: int) -> void:
+	if i < 0 or i >= beds.size() or bool(beds[i].infected):
+		return
+	var b: Fx.Bed = beds[i]
+	b.boss = self
+	b.infect(core.pos.x if is_instance_valid(core) else global_position.x)
+
+
+## Infecta un cantero libre (no el del núcleo) si hay menos de MAX_INFECTED.
+func _auto_infect() -> void:
+	if infected_count() >= MAX_INFECTED:
+		return
+	var free: Array = []
+	for i in beds.size():
+		if not bool(beds[i].infected) and i != core_bed:
+			free.append(i)
+	if free.is_empty():
+		return
+	infect(int(free[randi() % free.size()]))
+
+
+## Esporas: cada jugador va al 80 % dentro de la zona de una lechuga infectada (multiplicador propio).
+func _spores_tick() -> void:
+	var live := state not in ["dead", "paused", "final"]
+	for v in get_tree().get_nodes_in_group("player"):
+		var slow := false
+		if live:
+			var f: Vector2 = (v as Node2D).global_position
+			for b in beds:
+				if is_instance_valid(b) and b.in_spores(f):
+					slow = true
+					break
+		if "spore_mult" in v:
+			v.spore_mult = Fx.Bed.SPORE_MULT if slow else 1.0
+
+
+## Quita el frenado de esporas a todos los jugadores (muerte, pausa, salir de la arena).
+func _clear_spores() -> void:
+	if not is_inside_tree():
+		return
+	for v in get_tree().get_nodes_in_group("player"):
+		if "spore_mult" in v:
+			v.spore_mult = 1.0
+
+
+func _exit_tree() -> void:
+	_clear_spores()
+
+
 func _interrupt() -> void:
 	_tok += 1
 	for tw in _tweens:
@@ -534,6 +607,32 @@ func _atk_seeds(tok: int) -> void:
 		get_parent().add_child(sd)
 		sd.global_position = mouth
 	if not await _wait(0.7, tok):
+		return
+	_end_attack(tok)
+
+
+## BARRIDO DE RAÍCES: un carril a lo ancho a la altura del jugador (aviso 0,8 s) y una raíz lo
+## cruza de golpe; se esquiva saliendo del carril o rodando.
+func _atk_root_sweep(tok: int) -> void:
+	body.windup(0.5)
+	var y := _player_feet().y if _player_ok() else global_position.y + 60.0
+	y = clampf(y, arena_rect.position.y + 40.0, arena_rect.end.y - 20.0)
+	var sw := Fx.RootSweep.new()
+	sw.boss = self
+	sw.player = player
+	sw.y = 0.0
+	sw.x0 = arena_rect.position.x
+	sw.x1 = arena_rect.end.x
+	sw.dir = 1.0 if global_position.x < 0.0 else -1.0
+	sw.dmg = SWEEP_DMG
+	get_parent().add_child(sw)
+	sw.global_position = Vector2(0.0, y)
+	if not await _wait(0.5, tok):
+		return
+	body.act(0.7)
+	if not await _wait(sw.warn + sw.travel - 0.2, tok):
+		return
+	if not await _wait(0.5, tok):
 		return
 	_end_attack(tok)
 
@@ -634,8 +733,23 @@ func _enter_phase(n: int) -> void:
 	if is_instance_valid(core):
 		core.pos = global_position
 		core.bed = core_bed
-	if not await _wait(1.2, tok):
-		return
+	if n == 2:
+		# 1 -> 2: crece y florece (grow_0, grow_1, bloom_0, bloom_1), luego la lluvia de la fase
+		body.mood = 0
+		for ps in ["grow_0", "grow_1", "bloom_0", "bloom_1"]:
+			body.pose = ps
+			if not await _wait(0.4, tok):
+				return
+		body.pose = ""
+		body.bloom = true
+		if not await Barrage.run(self, n, tok):
+			return
+		_infect_t = 1.0
+	else:
+		if n >= 3:
+			body.bloom = false
+		if not await _wait(1.2, tok):
+			return
 	body.mood = 0
 	state = "idle"
 	_cd = 0.6
@@ -712,6 +826,7 @@ func pause_ai() -> void:
 	_interrupt()
 	if is_instance_valid(hose):
 		hose.drop()
+	_clear_spores()
 	if state != "dead":
 		state = "paused"
 
@@ -727,5 +842,9 @@ func _die() -> void:
 	remove_from_group("enemies")
 	if is_instance_valid(hose):
 		hose.drop()
+	for b in beds:
+		if is_instance_valid(b):
+			b.clean()
+	_clear_spores()
 	_clear_world()
 	defeated.emit()

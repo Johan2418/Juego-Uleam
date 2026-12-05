@@ -5,6 +5,7 @@ extends RefCounted
 ## Sin class_name: cargar con preload("res://scripts/combat/boss_rootkit_fx.gd").
 
 const Spr := preload("res://scripts/combat/boss_sprites.gd")
+const CoopBoss := preload("res://scripts/combat/coop_boss.gd")
 
 ## Colores del jefe (tallo verde, flor morada, núcleo cian).
 const STEM := Color(0.36, 0.55, 0.2)
@@ -26,6 +27,7 @@ class Body extends Node2D:
 	var atk_pose := "whip_0" ## pose al soltar el ataque actual (ATK_POSE en boss_rootkit.gd)
 	var wind_pose := "wind_0"
 	var root_form := false   ## fase 3: forma ROOT (poses root_*)
+	var bloom := false       ## fase 2: florecido (idle con bloom_big_0)
 	var squeeze := 1.0
 	var t := 0.0
 	var _cur := ""
@@ -114,6 +116,8 @@ class Body extends Node2D:
 					return wind_pose
 				"act", "follow":
 					return atk_pose
+		if bloom:
+			return "bloom_big_0"
 		return "sprout_idle_%d" % (int(t * 2.5) % 2)
 
 	## Escala de dibujo de la pose actual (la forma ROOT se agranda; ver ROOT_SCALE).
@@ -239,10 +243,30 @@ const BED_TOP_PX := 16.0
 ## Un cantero. No dibuja nada mientras está tranquilo (se ve el pintado del fondo); cuando el núcleo está
 ## debajo "respira": redibuja su recorte del fondo con un pulso de escala y la tierra se agrieta.
 class Bed extends Node2D:
+	const HP := 6
+	## Torreta: cada SHOT_EVERY s apunta AIM_TIME s (línea de aviso) y dispara un tomate.
+	const SHOT_EVERY := 2.2
+	const AIM_TIME := 0.6
+	const SPREAD_TIME := 1.0
+	const SPORE_EVERY := 2.6
+	const SPORE_MULT := 0.8
 	var index := 0
 	var kind := "lettuce"        ## lettuce | tomato
 	var infected := false
-	var hp := 3
+	var hp := HP
+	var boss: Node2D
+	var aim := 0.0               ## >0 mientras la torreta apunta (s que faltan para el disparo)
+	var aim_at := Vector2.ZERO
+	var face := -1.0             ## torreta: -1 apunta a la izquierda (como está dibujada)
+	var reveal := 0.0            ## 0..1 avance de la infección (se extiende desde el lado del núcleo)
+	var from_left := true
+	var clean_t := 0.0           ## >0: brillo de cantero recién limpiado
+	var fire_t := 0.0
+	var hit_t := 0.0
+	var _shot_t := 0.0
+	var _spore_t := 0.0
+	var _hurt: Area2D
+	var _hurt_shape: CollisionShape2D
 	var rect := Rect2()          ## en coordenadas de la arena
 	var breath := 0.0            ## 0..1 (lo sube el núcleo cuando está debajo)
 	var breathing := false
@@ -272,20 +296,154 @@ class Bed extends Node2D:
 		z_index = -5
 		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		_tex = load(ARENA_PNG) if ResourceLoader.exists(ARENA_PNG) else null
+		var mask := BedMask.new()
+		mask.bed = self
+		add_child(mask)
+		var art := BedArt.new()
+		art.bed = self
+		mask.add_child(art)
+		var over := BedOver.new()
+		over.bed = self
+		add_child(over)
+		var zone := SporeZone.new()
+		zone.bed = self
+		add_child(zone)
+		var glow := BedGlow.new()
+		glow.bed = self
+		add_child(glow)
+		# caja de golpe (capa 2) solo mientras está infectado: los golpes del jugador llaman a take_hit
+		_hurt = Area2D.new()
+		_hurt.collision_layer = 0
+		_hurt.collision_mask = 0
+		_hurt.monitoring = false
+		_hurt_shape = CollisionShape2D.new()
+		var rs := RectangleShape2D.new()
+		rs.size = rect.size
+		_hurt_shape.shape = rs
+		_hurt_shape.position = rect.get_center()
+		_hurt.add_child(_hurt_shape)
+		add_child(_hurt)
+
+	## Lo infecta la red del núcleo: las raíces moradas entran desde el lado de `from_x` en SPREAD_TIME s.
+	func infect(from_x: float) -> void:
+		if infected:
+			return
+		infected = true
+		hp = HP
+		reveal = 0.0
+		from_left = from_x < rect.get_center().x
+		_shot_t = SHOT_EVERY * 0.6
+		_spore_t = 0.6
+		aim = 0.0
+		_hurt.collision_layer = 2
+
+	## Centro de la zona de esporas (en el piso, delante del cantero).
+	func spore_center() -> Vector2:
+		return Vector2(rect.get_center().x, rect.end.y + 22.0)
+
+	func spore_radius() -> Vector2:
+		return Vector2(rect.size.x * 0.55, 40.0)
+
+	## ¿Los pies `p` están dentro de la zona de esporas? (solo lechuga infectada)
+	func in_spores(p: Vector2) -> bool:
+		if not infected or kind != "lettuce" or reveal < 0.5:
+			return false
+		var d := p - spore_center()
+		var r := spore_radius()
+		return (d.x * d.x) / (r.x * r.x) + (d.y * d.y) / (r.y * r.y) <= 1.0
+
+	func take_hit(_amount: int, _from: Vector2) -> void:
+		if not infected:
+			return
+		hp -= 1
+		hit_t = 1.0
+		if hp <= 0:
+			clean()
+
+	func _muzzle() -> Vector2:
+		return Vector2(rect.get_center().x + face * rect.size.y * 0.55, rect.position.y - rect.size.y * 0.05)
+
+	func _target() -> Node2D:
+		if not is_instance_valid(boss):
+			return null
+		var best: Node2D = null
+		var bd := INF
+		for v in CoopBoss.targets(get_tree()):
+			var d: float = (v as Node2D).global_position.distance_to(rect.get_center())
+			if d < bd:
+				bd = d
+				best = v
+		return best
+
+	func _infected_tick(delta: float) -> void:
+		reveal = minf(1.0, reveal + delta / SPREAD_TIME)
+		fire_t = maxf(0.0, fire_t - delta)
+		if reveal < 1.0 or not is_instance_valid(boss) or str(boss.get("state")) in ["dead", "paused", "intro", "final"]:
+			return
+		if kind == "tomato":
+			_shot_t -= delta
+			if aim <= 0.0 and _shot_t <= AIM_TIME:
+				var tg := _target()
+				if tg:
+					aim = AIM_TIME
+					aim_at = CoopBoss.body(tg)
+					face = signf(aim_at.x - rect.get_center().x) if absf(aim_at.x - rect.get_center().x) > 4.0 else face
+			elif aim > 0.0:
+				aim -= delta
+				var tg := _target()
+				if tg and aim > AIM_TIME * 0.35:
+					aim_at = CoopBoss.body(tg)  # sigue al jugador hasta poco antes del disparo
+				if aim <= 0.0:
+					_fire()
+		else:
+			_spore_t -= delta
+			if _spore_t <= 0.0:
+				_spore_t = SPORE_EVERY
+				var puff := SporePuff.new()
+				get_parent().add_child(puff)
+				puff.global_position = Vector2(rect.get_center().x + randf_range(-0.3, 0.3) * rect.size.x, rect.position.y + rect.size.y * 0.3)
+
+	func _fire() -> void:
+		aim = 0.0
+		_shot_t = SHOT_EVERY
+		fire_t = 0.3
+		var m := _muzzle()
+		var pr := Proj.new()
+		pr.boss = boss
+		pr.player = boss.get("player")
+		pr.tex_name = "p_tomato"
+		pr.size = 30.0
+		pr.r = 13.0
+		pr.dmg = 1
+		pr.life = 3.0
+		pr.rotate = false
+		pr.vel = (aim_at - m).normalized() * 320.0
+		get_parent().add_child(pr)
+		pr.global_position = m
 
 	## Punto donde sale el brote (sobre la tierra, a lo largo del cantero).
 	func spot(u: float = 0.5) -> Vector2:
 		return Vector2(rect.position.x + rect.size.x * lerpf(0.2, 0.8, u), rect.position.y + rect.size.y * 0.62)
 
+	## Vuelve a ser del jugador: brilla un momento (bed_clean_fx) y se ve otra vez el pintado sano.
 	func clean() -> void:
+		if infected:
+			clean_t = 0.8
 		infected = false
-		hp = 3
+		hp = HP
+		aim = 0.0
+		reveal = 0.0
+		if _hurt:
+			_hurt.collision_layer = 0
 
 	func _process(delta: float) -> void:
 		t += delta
 		breath = move_toward(breath, 1.0 if breathing else 0.0, delta * 2.5)
-		if breath > 0.0 or breathing:
-			queue_redraw()
+		clean_t = maxf(0.0, clean_t - delta)
+		hit_t = move_toward(hit_t, 0.0, delta * 4.0)
+		if infected:
+			_infected_tick(delta)
+		queue_redraw()
 
 	func _draw() -> void:
 		if breath <= 0.01 or _tex == null:
@@ -307,6 +465,200 @@ class Bed extends Node2D:
 				draw_set_transform(at, 0.0, Vector2(s, s * 0.55))
 				draw_texture(crack, -crack.get_size() * 0.5, Color(1, 1, 1, 0.85 * breath))
 				draw_set_transform(Vector2.ZERO)
+
+
+## Máscara del avance de la infección: solo deja ver la parte ya alcanzada por las raíces.
+class BedMask extends Node2D:
+	var bed: Bed
+
+	func _ready() -> void:
+		clip_children = CanvasItem.CLIP_CHILDREN_ONLY
+
+	func _process(_d: float) -> void:
+		queue_redraw()
+
+	func _draw() -> void:
+		if bed == null or not bed.infected:
+			return
+		var d := bed._dst
+		var w := d.size.x * bed.reveal
+		var r := Rect2(d.position.x if bed.from_left else d.end.x - w, d.position.y - 40.0, w, d.size.y + 44.0)
+		draw_rect(r, Color.WHITE)
+
+
+## Cantero infectado: el sprite de 4 plantas repetido a lo largo del cantero pintado (puntas + medio
+## repetido), y en el centro la torreta (tomate) o la lechuga de esporas.
+class BedArt extends Node2D:
+	const CAP := 0.2
+	var bed: Bed
+
+	func _ready() -> void:
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+
+	func _process(_d: float) -> void:
+		queue_redraw()
+
+	func _draw() -> void:
+		if bed == null or not bed.infected:
+			return
+		var flash := Color(1, 0.75, 0.75) if bed.hit_t > 0.0 and fmod(bed.t, 0.12) < 0.06 else Color.WHITE
+		var base := Spr.tex("boss_rootkit_bed_%s_inf" % bed.kind)
+		if base:
+			tiled(self, base, bed._dst, flash)
+		var n := ("turret_tomato_fire" if bed.fire_t > 0.0 else "turret_tomato") if bed.kind == "tomato" else "spore_lettuce"
+		var cp := Spr.tex("boss_rootkit_" + n)
+		if cp:
+			var k := bed._dst.size.y / float(cp.get_height()) * 1.08
+			var at := Vector2(bed._dst.get_center().x, bed._dst.end.y)
+			var fx := -1.0 if (bed.kind == "tomato" and bed.face > 0.0) else 1.0
+			draw_set_transform(at, 0.0, Vector2(k * fx, k))
+			draw_texture(cp, Vector2(-cp.get_width() * 0.5, -cp.get_height()), flash)
+			draw_set_transform(Vector2.ZERO)
+
+	## Dibuja `tex` a lo ancho de `dst`: las puntas (CAP del ancho) enteras y el medio repetido.
+	static func tiled(ci: CanvasItem, tex: Texture2D, dst: Rect2, col: Color = Color.WHITE) -> void:
+		var tw := float(tex.get_width())
+		var th := float(tex.get_height())
+		var k := dst.size.y / th
+		var cap := tw * CAP
+		var mid := tw - cap * 2.0
+		var cap_d := cap * k
+		ci.draw_texture_rect_region(tex, Rect2(dst.position, Vector2(cap_d, dst.size.y)), Rect2(0, 0, cap, th), col)
+		ci.draw_texture_rect_region(tex, Rect2(dst.end.x - cap_d, dst.position.y, cap_d, dst.size.y), Rect2(tw - cap, 0, cap, th), col)
+		var fill := dst.size.x - cap_d * 2.0
+		var n := maxi(1, int(ceil(fill / (mid * k))))
+		var each := fill / n
+		for i in n:
+			ci.draw_texture_rect_region(tex, Rect2(dst.position.x + cap_d + each * i, dst.position.y, each, dst.size.y), Rect2(cap, 0, mid, th), col)
+
+
+## Encima del cantero: raíces que avanzan al infectarse, línea de mira de la torreta y brillo al limpiarse.
+class BedOver extends Node2D:
+	var bed: Bed
+
+	func _ready() -> void:
+		z_index = 9
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+
+	func _process(_d: float) -> void:
+		queue_redraw()
+
+	func _draw() -> void:
+		if bed == null:
+			return
+		var d := bed._dst
+		# frente de la infección: raíces moradas que se arrastran
+		if bed.infected and bed.reveal < 1.0:
+			var ex := d.position.x + d.size.x * bed.reveal if bed.from_left else d.end.x - d.size.x * bed.reveal
+			var dir := 1.0 if bed.from_left else -1.0
+			for k in 5:
+				var y := d.position.y + d.size.y * (0.3 + 0.13 * k)
+				var a := Vector2(ex - dir * 30.0, y)
+				var b := Vector2(ex + dir * (8.0 + 10.0 * sin(bed.t * 9.0 + k)), y + sin(bed.t * 7.0 + k * 2.0) * 6.0)
+				draw_line(a, b, Color(0.12, 0.04, 0.16), 6.0)
+				draw_line(a, b, Color(0.62, 0.32, 0.85), 3.0)
+				draw_circle(b, 2.5, Color(0.5, 1.0, 1.0))
+		# línea de mira de la torreta (se puede esquivar)
+		if bed.infected and bed.kind == "tomato" and bed.aim > 0.0:
+			var m := bed._muzzle()
+			var k2 := 1.0 - bed.aim / Bed.AIM_TIME
+			var to := bed.aim_at
+			var col := Color(1.0, 0.3, 0.2, 0.35 + 0.55 * k2)
+			var seg := 14.0
+			var L := m.distance_to(to)
+			var u := (to - m).normalized()
+			var dd := 0.0
+			while dd < L:
+				draw_line(m + u * dd, m + u * minf(dd + seg * 0.6, L), col, 2.0 + 2.0 * k2)
+				dd += seg
+			draw_arc(to, 10.0 + 8.0 * (1.0 - k2), 0.0, TAU, 16, col, 2.0)
+
+
+## Zona de esporas en el piso delante de una lechuga infectada (encima de los canteros, debajo
+## de los jugadores). El borde se ve marcado: salir de ella devuelve la velocidad.
+class SporeZone extends Node2D:
+	var bed: Bed
+
+	func _ready() -> void:
+		z_as_relative = false
+		z_index = -4
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+
+	func _process(_d: float) -> void:
+		queue_redraw()
+
+	func _draw() -> void:
+		# zona de esporas en el piso (borde marcado: salir de ella devuelve la velocidad)
+		if bed == null or not (bed.infected and bed.kind == "lettuce" and bed.reveal > 0.0):
+			return
+		var a := clampf(bed.reveal * 2.0 - 1.0, 0.0, 1.0)
+		var c := bed.spore_center()
+		var r := bed.spore_radius()
+		var pts := PackedVector2Array()
+		for i in 32:
+			var ang := TAU * i / 32.0
+			pts.append(c + Vector2(cos(ang) * r.x, sin(ang) * r.y))
+		draw_colored_polygon(pts, Color(0.55, 0.3, 0.75, (0.3 + 0.08 * sin(bed.t * 3.0)) * a))
+		pts.append(pts[0])
+		draw_polyline(pts, Color(0.85, 0.55, 1.0, 0.95 * a), 3.0)
+		var dots := Spr.tex("boss_rootkit_p_spore")
+		if dots:
+			for k in 5:
+				var u := fmod(bed.t * 0.15 + k * 0.2, 1.0)
+				var at := c + Vector2(cos(k * 1.7 + bed.t * 0.4) * r.x * 0.75, sin(k * 2.3) * r.y * 0.6) + Vector2(0, -u * 12.0)
+				draw_set_transform(at, 0.0, Vector2(0.5, 0.5))
+				draw_texture(dots, -dots.get_size() * 0.5, Color(1, 1, 1, 0.7 * a * (1.0 - u)))
+				draw_set_transform(Vector2.ZERO)
+
+
+## Recién limpiado: brilla bed_clean_fx sobre el cantero y se apaga (debajo de los jugadores).
+class BedGlow extends Node2D:
+	var bed: Bed
+
+	func _ready() -> void:
+		z_as_relative = false
+		z_index = -4
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+
+	func _process(_d: float) -> void:
+		queue_redraw()
+
+	func _draw() -> void:
+		if bed == null or bed.clean_t <= 0.0:
+			return
+		var d := bed._dst
+		var tex := Spr.tex("boss_rootkit_bed_clean_fx")
+		var a2 := clampf(bed.clean_t / 0.8, 0.0, 1.0)
+		if tex:
+			BedArt.tiled(self, tex, d, Color(1.3, 1.4, 1.3, a2))
+		draw_rect(d.grow(4.0 + 10.0 * (1.0 - a2)), Color(0.6, 1.0, 0.6, a2), false, 3.0)
+
+
+## Bocanada de esporas que sube de una lechuga infectada.
+class SporePuff extends Node2D:
+	var t := 0.0
+
+	func _ready() -> void:
+		add_to_group("rootkit_spore")
+		z_index = 6
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+
+	func _process(delta: float) -> void:
+		t += delta
+		position.y -= 18.0 * delta
+		if t > 1.4:
+			queue_free()
+			return
+		queue_redraw()
+
+	func _draw() -> void:
+		var tex := Spr.tex("boss_rootkit_p_spore_cloud")
+		var a := clampf(1.0 - t / 1.4, 0.0, 1.0)
+		var k := 0.8 + t * 0.5
+		if tex:
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2(k, k))
+			draw_texture(tex, -tex.get_size() * 0.5, Color(1, 1, 1, a * 0.9))
+			draw_set_transform(Vector2.ZERO)
 
 
 # ====================================================================================
@@ -908,3 +1260,72 @@ class Splash extends Node2D:
 				draw_set_transform(Vector2.ZERO)
 		else:
 			draw_circle(Vector2.ZERO, 20.0 * k, Color(WATER, a))
+
+
+
+## BARRIDO DE RAÍCES: carril de aviso a lo ancho y una raíz que lo cruza de golpe (se esquiva rodando).
+class RootSweep extends RHazard:
+	var y := 0.0
+	var x0 := -500.0
+	var x1 := 500.0
+	var dir := 1.0               ## 1 de izquierda a derecha
+	var warn := 0.8
+	var travel := 0.45
+	var band := 30.0
+	var dmg := 2
+	var t := 0.0
+	var _prev := 0.0
+
+	func _ready() -> void:
+		z_index = -2
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_prev = x0 if dir > 0.0 else x1
+
+	func _head() -> float:
+		var k := clampf((t - warn) / travel, 0.0, 1.0)
+		return lerpf(x0, x1, k) if dir > 0.0 else lerpf(x1, x0, k)
+
+	func _process(delta: float) -> void:
+		t += delta
+		if t >= warn and t <= warn + travel + 0.05:
+			var h := _head()
+			var lo := minf(_prev, h) - 20.0
+			var hi := maxf(_prev, h) + 20.0
+			for v in victims():
+				_victim = v
+				var f := player_feet() - global_position
+				if f.x >= lo and f.x <= hi and absf(f.y - y) < band and first_hit("sweep%d" % v.get_instance_id()):
+					hurt(dmg, true)
+			_victim = null
+			_prev = h
+		if t > warn + travel + 0.4:
+			queue_free()
+			return
+		queue_redraw()
+
+	func _draw() -> void:
+		if t < warn:
+			var k := t / warn
+			draw_rect(Rect2(x0, y - band, x1 - x0, band * 2.0), Color(DANGER, 0.12 + 0.18 * k))
+			draw_line(Vector2(x0, y - band), Vector2(x1, y - band), Color(DANGER, 0.8), 2.0)
+			draw_line(Vector2(x0, y + band), Vector2(x1, y + band), Color(DANGER, 0.8), 2.0)
+			var ax := x0 + 30.0 if dir > 0.0 else x1 - 30.0
+			for i in 3:
+				var bx := ax + dir * (i * 26.0 + fmod(t * 120.0, 26.0))
+				draw_colored_polygon(PackedVector2Array([Vector2(bx, y - 10), Vector2(bx + dir * 14.0, y), Vector2(bx, y + 10)]), Color(DANGER, 0.8))
+			return
+		var h := _head()
+		var start := x0 if dir > 0.0 else x1
+		var a := clampf(1.0 - (t - warn - travel) / 0.4, 0.0, 1.0)
+		var tex := Spr.tex("boss_rootkit_main_root")
+		if tex:
+			var k := (band * 2.4) / float(tex.get_height())
+			var seg := tex.get_width() * k * 0.8
+			var x := start
+			while (h - x) * dir > 0.0:
+				draw_set_transform(Vector2(x + dir * seg * 0.5, y - 4.0), 0.0, Vector2(k * dir, k))
+				draw_texture(tex, -tex.get_size() * 0.5, Color(1, 1, 1, a))
+				draw_set_transform(Vector2.ZERO)
+				x += dir * seg
+		else:
+			draw_line(Vector2(start, y), Vector2(h, y), Color(0.4, 0.2, 0.5, a), 18.0)
