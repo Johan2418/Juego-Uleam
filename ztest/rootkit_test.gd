@@ -264,6 +264,10 @@ func _final_checks(arena: Node, boss: Node) -> void:
 	help.set("charge", 1.0)
 	help.call("call_sudo", "terra")
 	_check("final: la ayuda de Sudo está bloqueada", not bool(help.get("busy")))
+	await _wait(0.1)
+	var hhud: Node = help.get("_hud")
+	_check("final: el icono de Sudo se dibuja BLOQUEADA (no ¡LISTA!)", hhud != null and hhud.get("locked") == true
+		and str(hhud.get("sub_text")) == "BLOQUEADA")
 	# persecución: la savia y las raíces dañan pero nunca de 1 PV
 	await _wait(0.7)
 	soil.set("running", false)  # la persecución espera mientras se prueba la savia

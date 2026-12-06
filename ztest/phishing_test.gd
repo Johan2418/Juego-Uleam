@@ -573,6 +573,11 @@ func _finale() -> void:
 	help.set("charge", 1.0)
 	help.call("call_sudo", "terra")
 	_check("final: la ayuda de Sudo está bloqueada", not bool(help.get("busy")) and float(help.get("charge")) >= 1.0)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var hhud: Node = help.get("_hud")
+	_check("final: el icono de Sudo se dibuja BLOQUEADA (no ¡LISTA!)", hhud != null and hhud.get("locked") == true
+		and str(hhud.get("sub_text")) == "BLOQUEADA")
 	# romper el órgano y ganar los QTE
 	Epic.EpicAuto.v = 1
 	pl.global_position = (wi.get("rect") as Rect2).get_center() + Vector2(0, 60)
