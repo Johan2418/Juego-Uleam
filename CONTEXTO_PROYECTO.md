@@ -119,7 +119,18 @@ J ataque leve (combo) · K especial (cooldown) · L parry · Espacio ultimate (m
 
 ---
 
-## 5. Estado actual (2026-12-04)
+## 5. Estado actual (2026-12-05)
+
+**BOSS 3 DE LA HISTORIA: ROOTKIT (2026-12-04/05, rama `boss-rootkit`, APILADA sobre `boss-phishing` / PR #5, SIN push ni PR todavía):** planta del invernadero (`invernadero`, Agropecuaria) con el núcleo del rootkit escondido bajo tierra. Diseño `docs/superpowers/specs/2026-12-04-boss-rootkit-design.md`, plan `docs/superpowers/plans/2026-12-04-boss-rootkit.md` (10 tareas, todas hechas). Resumen jugable en `referencias_animacion/GUIA_BOSSES.md` ("Historia 3. ROOTKIT").
+- `scripts/combat/boss_rootkit.gd` + `boss_rootkit_fx.gd` (sin class_name). 130 PV, fases USER / ADMIN / ROOT (66 % y 33 %). El brote recibe el 25 % (`SPROUT_MULT`); el núcleo (`Fx.Core`) se mueve bajo tierra entre los 6 canteros (`Fx.Bed`) y la tierra lo delata con una grieta. Tanque + manguera (`Fx.Tank`, `Fx.Hose`, alcance 520 px; con la manguera el especial es el chorro vía `class_controller.special_override`); `water_hit()` limpia canteros y expone el núcleo aturdido.
+- F2: canteros infectados (`MAX_INFECTED` = 0/2/4, `infect()`): tomate = torreta, lechuga = esporas (`spore_mult` 0,8 en el jugador). F3: forma ROOT (poses `root_*` a `ROOT_SCALE`), fondo `arena_rootkit_caos.png`, RAÍCES, LLUVIA DE VIDRIO, DRENAJE (`DRAIN_HEAL` 2 por cantero por s, 3 s) y ESCUDO con 3+ canteros (`shielded()`).
+- Final sin Sudo (`_start_final`): `Fx.SoilCrack` (pozo en pixel art) → `Fx.SoilSection` en (0, 2600) con `arena_rootkit_corte.png` (persecución; `escaped` → `restart_chase()`, `caught` → tira y afloja) → `Fx.TugOfWar` (QTE de tiempo por jugador, barra `BAR_RECT` encima de la fila del HUD; a -1 te arrastra y vuelve a 0) → `Fx.Uprooted` (la planta sale entera, se seca) → SISTEMA "Integridad del sistema restaurada." (`final_line_shown`). La vida del jugador nunca baja de 1 en el final (`final_hurt`). Esc/reintento limpian time scale, límites de cámara, especial y esporas (`_exit_tree`).
+- Historia: `ROOM_BOSS["invernadero"]` en `fcvt_interior.gd` (anchor (16, 11), 110 px, vuelta en la fila 18.5, marca `"sprout"`: brote en el cantero más cercano + `SproutCracks`). `boss_arena.gd` `_story_victory_rootkit` guarda solo `rootkit_beaten`, no repite la línea del SISTEMA si el final ya la mostró y vuelve al invernadero (`entry = "rootkit_win"`).
+- Compartido, tocado en esta rama: `epic_fx.gd` (`Qte.center` y `Qte.key_label`, opcionales: en cooperativo cada jugador tiene su aro y su botón); `sudo_help.gd` (en el final de CUALQUIER jefe el icono de la ayuda se dibuja BLOQUEADA, gris y sin brillo, porque `call_sudo` está bloqueado; `Hud.locked` / `Hud.sub_text`); `dialogue.gd` (las voces sin retrato, como SISTEMA, muestran un prompt de terminal ">_" con el cursor parpadeando).
+- `ztest/save_guard.gd` (TODOS los bots lo usan desde esta rama): `take()` copia los bytes de `user://progress.cfg` a `progress.cfg.guard` ANTES de tocar nada y arranca con el progreso limpio en memoria; `give_back()` devuelve los bytes exactos y borra el `.guard`. Si un bot muere antes de devolverlo, el siguiente `take()` encuentra el `.guard`, restaura el guardado ("save_guard: restored after an interrupted run") y sigue. Prueba sin bot: `ztest/save_guard_check.sh <godot>`.
+- Arte: `python tools/slice_rootkit_sheets.py` → `assets/sprites/bosses/rootkit/`; prompts `tools/gen_prompts_rootkit.py`. Música: `python tools/rootkit_music.py <carpeta>` → `assets/audio/bosses/rootkit_{p1,p2,p3,final1,final2,win,roar}.ogg` (`MUSIC_INTRO["rootkit"]` = 5,0 s).
+- Bots: `ztest/rootkit_test.tscn` (126/126), `leak_test` 31/31, `phishing_test` 106/106, `story_test` 26/26, `fcvt_interior_test` 24/24 (ahora marca leak/phishing/rootkit como vencidos para que no interrumpan el recorrido). Video `Claude outputs/rootkit_combate.mp4` (2:04; con `ztest/rootkit_video.tscn` y `--write-movie`, con el audio del juego).
+
 
 **BOSS 2 DE LA HISTORIA: PHISHING (2026-12-03/04, rama `boss-phishing`, SIN PR todavía):** pez abisal (rape) del tanque cilíndrico del Lab. de biología marina (`lab_bio`, Ciencias del Mar). Diseño `docs/superpowers/specs/2026-12-03-boss-phishing-design.md`, plan `docs/superpowers/plans/2026-12-03-boss-phishing.md` (9 tareas, todas hechas). Resumen jugable en `referencias_animacion/GUIA_BOSSES.md` (sección "Historia 2. PHISHING").
 - `scripts/combat/boss_phishing.gd` + `boss_phishing_fx.gd` (sin class_name). F1 escondido en el tanque (pez a 0,7 de escala dentro del vidrio; asoma para atacar, escondido no recibe daño); F2 revienta el vidrio y la sala se inunda en 20 s (`water_level`; el jugador tiene `water_mult` = 0,85 aparte de `speed_mult`); F3 WHALING inflado x2 (`body.scale_mult`), a oscuras (`Fx.Darkness`, nodo del mundo a z 25: por debajo de los textos flotantes y de los HUD), fondo `_caos`.
@@ -185,6 +196,8 @@ J ataque leve (combo) · K especial (cooldown) · L parry · Espacio ultimate (m
 ---
 
 ## 6. Trabajo en curso / siguiente paso
+
+**ROOTKIT (2026-12-05):** las 10 tareas del plan hechas y commiteadas en la rama `boss-rootkit` (apilada sobre `boss-phishing` / PR #5; sin push ni PR: el coordinador los hace después de que Johan confirme). SIGUIENTE: Johan lo prueba en el editor (reabrir el proyecto para importar; sobre todo la manguera, el tira y afloja con mando y el cooperativo), push + PR "Boss 3 de Historia: ROOTKIT (invernadero)" contra `boss-phishing` (o contra main cuando se fusione el PR #5).
 
 **PHISHING (2026-12-04):** las 9 tareas del plan hechas y commiteadas en la rama `boss-phishing` (sin push ni PR: el coordinador los hace después de que Johan confirme). SIGUIENTE: Johan lo prueba en el editor (reabrir el proyecto para importar), push + PR "Boss 2 de Historia: PHISHING (Ciencias del Mar)"; luego música (`tools/boss_music.py`) y sonidos del jefe.
 
@@ -292,6 +305,10 @@ J ataque leve (combo) · K especial (cooldown) · L parry · Espacio ultimate (m
 ---
 
 ## 7. Bitácora
+
+### 2026-12-05 — Boss 3 de la Historia: ROOTKIT
+- Rama `boss-rootkit` (apilada sobre `boss-phishing` / PR #5), plan de 10 tareas: recorte de hojas, registro y esqueleto, núcleo bajo tierra y la tierra que lo delata, tanque y manguera, F2 ADMIN (canteros infectados, torretas, esporas), F3 ROOT (vidrio, drenaje, escudo), final sin Sudo (zambullida, persecución, tira y afloja, arrancado), encuentro en el invernadero, música propia, video y docs. Arreglos en el camino: el pozo de la zambullida en pixel art, el icono de Sudo BLOQUEADA en los finales, la barra del tira y afloja y los aros del QTE fuera del HUD (también en cooperativo), `save_guard` a prueba de bots que mueren (`.guard`).
+- Nuevos: `tools/slice_rootkit_sheets.py`, `tools/gen_prompts_rootkit.py`, `tools/rootkit_music.py`, `scripts/combat/boss_rootkit.gd`, `boss_rootkit_fx.gd`, `ztest/rootkit_test.*`, `ztest/rootkit_video.*`, `ztest/save_guard.gd`, `ztest/save_guard_check.sh`. Tocados: `boss_arena.gd`, `boss_arena_fx.gd`, `boss_barrage.gd`, `boss_hud.gd`, `boss_sprites.gd`, `epic_fx.gd`, `sudo_help.gd`, `player.gd`, `class_controller.gd`, `dialogue.gd`, `fcvt_interior.gd`, `ztest/fcvt_interior_test.gd`, bots de leak/phishing/story (save_guard).
 
 ### 2026-12-04 — Boss 2 de la Historia: PHISHING
 - Rama `boss-phishing`, plan de 9 tareas: recorte de hojas (62/62), registro y esqueleto, F1-F2 (tanque, ataques, inundación), señuelos y anzuelo, peceras/luz/encandilado, F3 WHALING y oscuridad, final dentro de la ballena con Sudo, encuentro en lab_bio. Arreglos en el camino: pez dentro de un tanque más grande, `water_mult` propio, oscuridad por debajo de los textos, icono de Sudo fuera del panel del jugador.
