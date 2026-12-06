@@ -113,6 +113,20 @@ func _run() -> void:
 	_god(arena)
 	_check("sprites recortados disponibles", Spr.tex("boss_rootkit_sprout_idle_0") != null and Spr.tex("boss_rootkit_whip_0") != null)
 	_check("presentación -> idle", await _wait_state(boss, ["idle"], 25.0))
+	# música propia: cada parte que pide el código es un stream; p1 entra en loop desde MUSIC_INTRO
+	var missing: Array = []
+	for part in ["p1", "p2", "p3", "final1", "final2", "win", "roar"]:
+		if not ResourceLoader.exists("res://assets/audio/bosses/rootkit_%s.ogg" % part):
+			missing.append(part)
+	_check("música: rootkit_{p1,p2,p3,final1,final2,win,roar}.ogg (faltan %s)" % str(missing), missing.is_empty())
+	var intro_at := float(ArenaScript.MUSIC_INTRO.get("rootkit", 0.0))
+	var p1s: AudioStream = arena.call("_music_stream", "p1", true, intro_at)
+	_check("música: p1 en loop desde MUSIC_INTRO (%.4f s)" % intro_at, p1s is AudioStreamOggVorbis and intro_at > 0.0
+		and bool(p1s.get("loop")) and is_equal_approx(float(p1s.get("loop_offset")), intro_at)
+		and intro_at < p1s.get_length())
+	var mus: Variant = arena.get("_music")
+	_check("música: suena rootkit_p1 en la pelea", mus is AudioStreamPlayer and (mus as AudioStreamPlayer).stream != null
+		and (mus as AudioStreamPlayer).stream.resource_path.ends_with("rootkit_p1.ogg"))
 	var hud: Node = arena.get("_boss_hud")
 	_check("HUD = Rootkit", hud is BossHud.Rootkit)
 	_check("HUD con nombres de fase", hud != null and str(hud.get("phase_names")[2]) == "ROOT")
@@ -261,6 +275,7 @@ func _final_checks(arena: Node, boss: Node) -> void:
 		tt += 0.1
 	var soil: Node = boss.get("soil")
 	_check("la cámara baja al corte del suelo (SoilSection)", soil != null)
+	_check("música: la zambullida toca final1", _music_is(arena, "rootkit_final1.ogg"))
 	if soil == null:
 		_watching = false
 		return
@@ -318,6 +333,7 @@ func _final_checks(arena: Node, boss: Node) -> void:
 		tt += 0.05
 	var tug: Node = boss.get("tug")
 	_check("alcanzar al núcleo -> tira y afloja", tug != null)
+	_check("música: el tira y afloja toca final2", _music_is(arena, "rootkit_final2.ogg"))
 	if tug == null:
 		_watching = false
 		return
@@ -1050,6 +1066,11 @@ func _story_end(mode: String) -> void:
 	_dlg_on = false
 	Dialogue.auto_choice = 0
 	GameState.mode = mode
+
+
+func _music_is(arena: Node, file: String) -> bool:
+	var mus: Variant = arena.get("_music")
+	return mus is AudioStreamPlayer and is_instance_valid(mus) and (mus as AudioStreamPlayer).stream != null 		and (mus as AudioStreamPlayer).stream.resource_path.ends_with(file)
 
 func _finish() -> void:
 	var ok := _res.count(true)
