@@ -195,6 +195,17 @@ func _close() -> void:
 	_closing = true
 
 
+## Sin retrato (SISTEMA y otras voces sin cara): un prompt de terminal ">_" con el cursor parpadeando,
+## en el color del borde de la caja.
+func _draw_prompt_icon(ci: CanvasItem, pr: Rect2, col: Color) -> void:
+	var c := pr.get_center() + Vector2(-8, 0)
+	var w := 7.0
+	var chev := PackedVector2Array([c + Vector2(-38, -26), c + Vector2(-8, 0), c + Vector2(-38, 26)])
+	ci.draw_polyline(chev, col, w, false)
+	if fmod(_t, 1.0) < 0.6:
+		ci.draw_rect(Rect2(c + Vector2(4, 16), Vector2(34, w)), col)
+
+
 func _draw_box() -> void:
 	var ci := _paint
 	var k := _open
@@ -220,6 +231,8 @@ func _draw_box() -> void:
 		var sz := ts * sc
 		var bob := sin(_t * 9.0) * 1.5 if (_i < lines.size() and _shown < float(_text(_i).length())) else 0.0
 		ci.draw_texture_rect(tex, Rect2(pr.position + (pr.size - sz) * 0.5 + Vector2(0, bob), sz), false, Color(1, 1, 1, k))
+	else:
+		_draw_prompt_icon(ci, pr, col_edge)
 	ci.draw_rect(pr, col_edge, false, 3.0)
 	# nombre
 	Style.title(ci, r.position + Vector2(210, 42), who, 30, NAME_COL.get(who, Color(1.0, 0.9, 0.4)) * Color(1, 1, 1, k), Color(0.02, 0.03, 0.05, k), HORIZONTAL_ALIGNMENT_LEFT, -1)

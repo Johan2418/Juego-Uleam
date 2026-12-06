@@ -4,9 +4,11 @@ extends Node
 ## Uso: xvfb-run godot --path . res://ztest/fcvt_interior_test.tscn -- [shots]
 const Dialogue := preload("res://scripts/story/dialogue.gd")
 const MapScript := preload("res://scripts/story/fcvt_map.gd")
+const SaveGuard := preload("res://ztest/save_guard.gd")
 const OUT := "res://ztest/frames_fcvt/"
 var shots := false
 var _res: Array = []
+var _guard := {}
 
 func _ready() -> void:
 	shots = Array(OS.get_cmdline_user_args()).has("shots")
@@ -62,8 +64,11 @@ func _interact() -> void:
 	Input.parse_input_event(up)
 
 func _run() -> void:
+	_guard = SaveGuard.take()
 	GameState.mode = "story_open"
-	GameState.story_set("leak_beaten", true)   # que el jefe del lab de cómputo no interrumpa el recorrido
+	# que los jefes de sala (cómputo, biología marina, invernadero) no interrumpan el recorrido
+	for k in ["leak_beaten", "phishing_beaten", "rootkit_beaten"]:
+		GameState.story_set(k, true)
 	Dialogue.auto_choice = 0
 	get_tree().change_scene_to_file("res://scenes/story/fcvt_map.tscn")
 	var map: Node = await _wait_scene("res://scenes/story/fcvt_map.tscn")
@@ -103,4 +108,5 @@ func _run() -> void:
 		var mp: Node2D = (map.get("players") as Array)[0]
 		_check("%s: aparece en su puerta" % room, mp.global_position.distance_to(door["pos"]) < 60.0)
 	print("RESUMEN: %d pruebas, %d fallos" % [_res.size(), _res.count(false)])
+	SaveGuard.give_back(_guard)
 	get_tree().quit()

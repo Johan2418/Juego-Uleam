@@ -9,6 +9,10 @@ var _frame := 0
 var _cap := 0
 var _res: Array = []
 
+const SaveGuard := preload("res://ztest/save_guard.gd")
+var _guard := {}
+
+
 func _ready() -> void:
 	var args := Array(OS.get_cmdline_user_args())
 	capture = args.has("frames")
@@ -61,6 +65,7 @@ func _dialogue_open() -> bool:
 	return false
 
 func _run() -> void:
+	_guard = SaveGuard.take()  # no depende de la partida real; se devuelve intacta al final
 	# --- portada: elegir HISTORIA ABIERTA y 1 jugador (el menú arranca en el último modo usado)
 	GameState.mode = "story"
 	get_tree().change_scene_to_file("res://scenes/title.tscn")
@@ -167,4 +172,5 @@ func _run() -> void:
 	var hall := await _wait_scene("res://scenes/combat/boss_hall.tscn", 10.0)
 	_check("estrellas perdidas: salón", hall != null)
 	print("RESUMEN: %d pruebas, %d fallos" % [_res.size(), _res.count(false)])
+	SaveGuard.give_back(_guard)
 	get_tree().quit()

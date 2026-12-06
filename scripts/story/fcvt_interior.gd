@@ -14,6 +14,8 @@ extends Node2D
 ##     al frente del aula (fila trigger_row) o al acercarse a la mancha.
 ##   Lab. de biología marina: PHISHING (boss_phishing.gd), la luz del señuelo dentro del tanque cilíndrico;
 ##     se dispara al acercarse al tanque.
+##   Invernadero: ROOTKIT (boss_rootkit.gd), un brote raro en el cantero más cercano al camino, con grietas
+##     que brillan alrededor; se dispara al acercarse.
 
 const Layout := preload("res://scripts/story/interiores_layout.gd")
 const MapScript := preload("res://scripts/story/fcvt_map.gd")
@@ -36,7 +38,8 @@ const ARENA_SCENE := "res://scenes/combat/boss_test.tscn"
 ## Jefe de cada sala: kind (boss_kind de la arena), anchor (dónde está su marca, en tiles), cómo se dispara
 ## (trigger_row: pasar por encima de esa fila, o trigger_radius: acercarse a la marca, en px), return_row (fila
 ## donde aparece al volver de la arena, fuera del disparo), nombre, mensaje al ganar, diálogo de aparición
-## y pregunta de la revancha. marker: "stain" (mancha de metal) o "lure" (luz del señuelo en el tanque).
+## y pregunta de la revancha. marker: "stain" (mancha de metal), "lure" (luz del señuelo en el tanque) o
+## "sprout" (brote raro en el cantero más cercano a anchor, con grietas que brillan).
 const ROOM_BOSS := {
 	"lab_comp": {
 		"kind": "leak", "anchor": Vector2(29.5, 6.2), "trigger_row": 8.5, "return_row": 10.5,
@@ -57,6 +60,15 @@ const ROOM_BOSS := {
 			["???", "...glub... ¿Quieres tu premio? Acércate a la luz...", "neutral"],
 		],
 		"rematch": "> Algo sigue brillando dentro del tanque. ¿Volver a enfrentarlo?",
+	},
+	"invernadero": {
+		"kind": "rootkit", "anchor": Vector2(16.0, 11.0), "trigger_radius": 110.0, "return_row": 18.5,
+		"name": "ROOTKIT", "win_msg": "ROOTKIT derrotado", "marker": "sprout",
+		"intro": [
+			["SISTEMA", "> Proceso desconocido detectado en el invernadero.", "neutral"],
+			["SISTEMA", "> Privilegios: USER... escalando.", "neutral"],
+		],
+		"rematch": "> El proceso volvió a echar raíces. ¿Limpiar de nuevo?",
 	},
 }
 ## Distancia a la marca para ofrecer la revancha (px).
@@ -113,6 +125,16 @@ func _ready() -> void:
 		_stain.set("boss_name", str(cfg.get("name", "")))
 		if str(cfg.get("marker", "stain")) == "lure":
 			_stain.z_index = 2      ## la luz se ve dentro del tanque (por delante del sprite)
+		if str(cfg.get("marker", "stain")) == "sprout":
+			_stain.z_index = 2      ## el brote se ve sobre la tierra del cantero
+			_stain.set("sprout_at", _sprout_offset(cfg["anchor"]))
+			# las grietas van en el piso (debajo de los objetos y los jugadores)
+			var cracks := SproutCracks.new()
+			cracks.name = "GrietasBrote"
+			cracks.stain = _stain
+			cracks.position = (cfg["anchor"] as Vector2) * T
+			add_child(cracks)
+			move_child(cracks, objects.get_index())
 		objects.add_child(_stain)
 		if back_from != "":
 			spawn = Vector2(size.x * T * 0.5, float(cfg.get("return_row", size.y - 2.6)) * T)
@@ -134,6 +156,23 @@ func _ready() -> void:
 		var msg := str(room_boss().get("win_msg", ""))
 		_hud.area(msg % GameState.btn("help") if msg.contains("%s") else msg)
 	_update_stain()
+
+
+## Brote del invernadero: punto (relativo al anchor, en px) dentro del cantero más cercano.
+func _sprout_offset(anchor: Vector2) -> Vector2:
+	var best := Vector2.ZERO
+	var best_d := INF
+	for o in data.get("objects", []):
+		if not str(o[0]).begins_with("cama_"):
+			continue
+		var r := Rect2(float(o[1]), float(o[2]), float(o[3]), float(o[4]))
+		var at := Vector2(clampf(anchor.x, r.position.x, r.end.x), clampf(anchor.y, r.position.y, r.end.y))
+		var d := at.distance_to(anchor)
+		if d < best_d:
+			best_d = d
+			# un poco hacia adentro del cantero, sobre la tierra
+			best = at + Vector2(signf(r.get_center().x - at.x) * 0.9, 0.35)
+	return (best - anchor) * T if best_d < INF else Vector2.ZERO
 
 
 func room_boss() -> Dictionary:
@@ -417,6 +456,7 @@ class Stain extends Node2D:
 	const LURE := Color("4fe3f0")
 	var style := "stain"          ## "stain" (mancha de metal) o "lure" (luz del señuelo dentro del tanque)
 	var boss_name := "MEMORY LEAK"
+	var sprout_at := Vector2.ZERO  ## "sprout": dónde está el brote (relativo a la marca)
 	var beaten := false
 	var near := false
 	var boil := false
@@ -429,6 +469,9 @@ class Stain extends Node2D:
 	func _draw() -> void:
 		if style == "lure":
 			_draw_lure()
+			return
+		if style == "sprout":
+			_draw_sprout()
 			return
 		var w := 30.0 + (sin(t * 3.0) * 3.0 if not beaten else 0.0) + (10.0 * sin(t * 20.0) if boil else 0.0)
 		# mancha de grokbot (boss_leak_stain) si existe
@@ -481,3 +524,84 @@ class Stain extends Node2D:
 			var txt := "%s  revancha: %s" % [GameState.btn("interact"), boss_name]
 			draw_string_outline(f, Vector2(-120, -70), txt, HORIZONTAL_ALIGNMENT_CENTER, 240, 14, 4, Color(0, 0, 0, 0.9))
 			draw_string(f, Vector2(-120, -70), txt, HORIZONTAL_ALIGNMENT_CENTER, 240, 14, Color(0.8, 1.0, 1.0))
+
+	## El brote raro del invernadero (sprout_idle de ROOTKIT, chico) que se mece y llama al jugador;
+	## vencido queda marchito y quieto.
+	func _draw_sprout() -> void:
+		var name := "sprout_wilt_0" if beaten else ("sprout_idle_%d" % (int(t * 2.5) % 2))
+		var path := "res://assets/sprites/bosses/rootkit/boss_rootkit_%s.png" % name
+		var tex: Texture2D = load(path) if ResourceLoader.exists(path) else null
+		var at := sprout_at
+		if boil:
+			at += Vector2(randf_range(-3, 3), randf_range(-2, 2))
+		var k := 0.5
+		var sway := 0.0 if beaten else sin(t * 2.2) * 0.06
+		if not beaten:
+			draw_set_transform(at, 0.0, Vector2(1.0, 0.4))
+			draw_circle(Vector2.ZERO, 48.0 + 6.0 * sin(t * 4.0), Color(0.45, 0.95, 1.0, 0.18))
+			draw_circle(Vector2.ZERO, 30.0 + 4.0 * sin(t * 4.0), Color(0.6, 1.0, 1.0, 0.3))
+			draw_set_transform(Vector2.ZERO)
+		if tex:
+			draw_set_transform(at, sway, Vector2(k, k))
+			draw_texture(tex, Vector2(-tex.get_width() * 0.5, -tex.get_height()), Color(1, 1, 1, 0.75 if beaten else 1.0))
+			draw_set_transform(Vector2.ZERO)
+		else:
+			draw_line(at, at + Vector2(0, -36), Color(0.36, 0.55, 0.2), 4.0)
+			draw_circle(at + Vector2(0, -40), 9.0, Color(0.62, 0.45, 0.78))
+		var f := ThemeDB.fallback_font
+		if not beaten:
+			var y := at.y - 92.0 + sin(t * 5.0) * 5.0
+			draw_string_outline(f, Vector2(at.x - 12, y), "!", HORIZONTAL_ALIGNMENT_CENTER, 24, 30, 7, Color(0, 0, 0, 0.95))
+			draw_string(f, Vector2(at.x - 12, y), "!", HORIZONTAL_ALIGNMENT_CENTER, 24, 30, Color(0.7, 1.0, 1.0))
+		if near:
+			var txt := "%s  revancha: %s" % [GameState.btn("interact"), boss_name]
+			draw_string_outline(f, Vector2(-120, -40), txt, HORIZONTAL_ALIGNMENT_CENTER, 240, 14, 4, Color(0, 0, 0, 0.9))
+			draw_string(f, Vector2(-120, -40), txt, HORIZONTAL_ALIGNMENT_CENTER, 240, 14, Color(0.7, 1.0, 0.75))
+
+
+## Grietas que brillan en el piso alrededor de la marca del invernadero y llegan hasta el brote
+## (pixel art: celdas de P px; vencido, quedan apagadas).
+class SproutCracks extends Node2D:
+	const P := 4.0
+	var stain: Node2D
+	var _paths: Array = []
+
+	func _ready() -> void:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 7
+		var to: Vector2 = stain.get("sprout_at") if stain else Vector2(120, 0)
+		_paths.append(_walk(rng, Vector2.ZERO, to.angle(), int(to.length() / P)))
+		for i in 7:
+			_paths.append(_walk(rng, Vector2.ZERO, i * TAU / 7.0 + rng.randf_range(-0.3, 0.3), rng.randi_range(12, 22)))
+		# y alrededor del brote, en la tierra del cantero
+		for i in 6:
+			_paths.append(_walk(rng, to, i * TAU / 6.0 + rng.randf_range(-0.3, 0.3), rng.randi_range(6, 11)))
+
+	func _walk(rng: RandomNumberGenerator, from: Vector2, ang: float, n: int) -> Array:
+		var cells: Array = []
+		var at := from / P
+		var a := ang
+		for i in n:
+			a = lerp_angle(a + rng.randf_range(-0.4, 0.4), ang, 0.35)
+			at += Vector2(cos(a), sin(a) * 0.6)
+			var c := Vector2(roundf(at.x), roundf(at.y))
+			if cells.is_empty() or cells[-1] != c:
+				cells.append(c)
+		return cells
+
+	func _process(_delta: float) -> void:
+		queue_redraw()
+
+	func _draw() -> void:
+		var t: float = float(stain.get("t")) if is_instance_valid(stain) else 0.0
+		var beaten: bool = bool(stain.get("beaten")) if is_instance_valid(stain) else false
+		for path in _paths:
+			var n: int = path.size()
+			for i in n:
+				var at: Vector2 = path[i] * P
+				draw_rect(Rect2(at + Vector2(0, P), Vector2(P, P)), Color(0.55, 0.45, 0.35, 0.6))
+				draw_rect(Rect2(at, Vector2(P, P)), Color(0.06, 0.05, 0.05))
+				if not beaten:
+					# el brillo corre por la grieta hacia afuera, como savia
+					var wave := 0.5 + 0.5 * sin(t * 5.0 - float(i) * 0.5)
+					draw_rect(Rect2(at, Vector2(P, P)), Color(0.45, 0.95, 1.0, 0.25 + 0.6 * wave))

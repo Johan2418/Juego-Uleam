@@ -300,6 +300,8 @@ class Hud extends CanvasLayer:
 	const PANEL_SPOT := Vector2(446, 654)
 	var help: Node
 	var deny := 0.0
+	var locked := false      ## el jefe está en su final: la ayuda se dibuja deshabilitada
+	var sub_text := ""       ## lo último que dice debajo de AYUDA (lo leen las pruebas)
 	var _c: Control
 	var _face: Texture2D
 
@@ -323,20 +325,30 @@ class Hud extends CanvasLayer:
 		# izquierda); el panel del jugador 2 (cooperativo) está abajo a la derecha, así que no se tapan.
 		var c := PANEL_SPOT + Vector2(sin(deny * 30.0) * 5.0 * deny, 0)
 		var k: float = help.charge
-		var full: bool = help.ready_now()
+		# en el final de cualquier jefe call_sudo está bloqueado: no prometer una ayuda que no llega
+		var b: Node2D = help.call("_boss")
+		locked = b != null and str(b.get("state")) == "final"
+		var full: bool = help.ready_now() and not locked
 		var t: float = help.t
-		_c.draw_circle(c, 34, Color(0.03, 0.06, 0.05, 0.9))
+		var grey := Color(0.42, 0.44, 0.43)
+		_c.draw_circle(c, 34, Color(0.05, 0.05, 0.05, 0.9) if locked else Color(0.03, 0.06, 0.05, 0.9))
 		if _face:
 			var sz := Vector2(52, 52)
-			_c.draw_texture_rect(_face, Rect2(c - sz * 0.5, sz), false, Color(1, 1, 1, 1.0 if full else 0.45))
+			var tint := Color(0.3, 0.3, 0.3, 0.7) if locked else Color(1, 1, 1, 1.0 if full else 0.45)
+			_c.draw_texture_rect(_face, Rect2(c - sz * 0.5, sz), false, tint)
 		else:
-			_c.draw_string(ThemeDB.fallback_font, c + Vector2(-30, 6), "SUDO", HORIZONTAL_ALIGNMENT_CENTER, 60, 14, GREEN)
-		_c.draw_arc(c, 34, -PI * 0.5, -PI * 0.5 + TAU * k, 40, GREEN if full else Color(0.3, 0.6, 0.4), 4.0)
+			_c.draw_string(ThemeDB.fallback_font, c + Vector2(-30, 6), "SUDO", HORIZONTAL_ALIGNMENT_CENTER, 60, 14, grey if locked else GREEN)
+		if locked:
+			_c.draw_arc(c, 34, 0, TAU, 40, grey, 4.0)
+			_c.draw_line(c + Vector2(-22, 22), c + Vector2(22, -22), Color(0.6, 0.62, 0.6, 0.85), 4.0)
+		else:
+			_c.draw_arc(c, 34, -PI * 0.5, -PI * 0.5 + TAU * k, 40, GREEN if full else Color(0.3, 0.6, 0.4), 4.0)
 		if full:
 			_c.draw_arc(c, 38 + 3 * sin(t * 6.0), 0, TAU, 40, Color(GREEN, 0.5), 2.0)
 		var f := ThemeDB.fallback_font
 		var label := "%s  AYUDA" % GameState.btn("help") if GameState else "AYUDA"
 		_c.draw_string_outline(f, Vector2(c.x + 42, c.y + 6), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, 4, Color(0, 0, 0, 0.85))
-		_c.draw_string(f, Vector2(c.x + 42, c.y + 6), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, GREEN if full else Color(0.7, 0.8, 0.75))
-		var sub := "¡LISTA!" if full else ("en camino..." if help.busy else "%d %%" % int(k * 100.0))
+		_c.draw_string(f, Vector2(c.x + 42, c.y + 6), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, grey if locked else (GREEN if full else Color(0.7, 0.8, 0.75)))
+		var sub := "BLOQUEADA" if locked else ("¡LISTA!" if full else ("en camino..." if help.busy else "%d %%" % int(k * 100.0)))
+		sub_text = sub
 		_c.draw_string(f, Vector2(c.x + 42, c.y + 24), sub, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1, 1, 1, 0.7))

@@ -16,6 +16,8 @@ var capture := false
 var _frame := 0
 var _cap := 0
 var _res: Array = []
+const SaveGuard := preload("res://ztest/save_guard.gd")
+var _guard := {}
 
 
 func _ready() -> void:
@@ -81,6 +83,7 @@ func _god(arena: Node) -> void:
 
 
 func _run() -> void:
+	_guard = SaveGuard.take()  # no depende de la partida real; se devuelve intacta en _finish
 	Dialogue.auto_choice = 0
 	# --- arena con el jefe (fuera de la historia: la victoria no se guarda en esta prueba)
 	ArenaScript.boss_kind = "phishing"
@@ -257,6 +260,7 @@ func _run_attack(boss: Node, a: String) -> void:
 func _finish() -> void:
 	var ok := _res.count(true)
 	print("RESULTADO %d/%d" % [ok, _res.size()])
+	SaveGuard.give_back(_guard)
 	get_tree().quit()
 
 
@@ -569,6 +573,11 @@ func _finale() -> void:
 	help.set("charge", 1.0)
 	help.call("call_sudo", "terra")
 	_check("final: la ayuda de Sudo está bloqueada", not bool(help.get("busy")) and float(help.get("charge")) >= 1.0)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var hhud: Node = help.get("_hud")
+	_check("final: el icono de Sudo se dibuja BLOQUEADA (no ¡LISTA!)", hhud != null and hhud.get("locked") == true
+		and str(hhud.get("sub_text")) == "BLOQUEADA")
 	# romper el órgano y ganar los QTE
 	Epic.EpicAuto.v = 1
 	pl.global_position = (wi.get("rect") as Rect2).get_center() + Vector2(0, 60)
