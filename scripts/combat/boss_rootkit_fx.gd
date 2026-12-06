@@ -28,6 +28,7 @@ class Body extends Node2D:
 	var wind_pose := "wind_0"
 	var root_form := false   ## fase 3: forma ROOT (poses root_*)
 	var bloom := false       ## fase 2: florecido (idle con bloom_big_0)
+	var shield := false      ## fase 3: 3+ canteros infectados (anillo de raíces alrededor)
 	var squeeze := 1.0
 	var t := 0.0
 	var _cur := ""
@@ -170,9 +171,41 @@ class Body extends Node2D:
 		if _hit > 0.0:
 			off.x += sin(t * 70.0) * 4.0 * _hit
 		var k := _scale_of(n)
+		if n.begins_with("root_"):
+			_draw_root_aura(k)
 		_tex_feet(tex, off, Vector2(sx, sy * squeeze) * k, sway, Color.WHITE)
+		if shield and visible:
+			_draw_shield_ring(tex.get_height() * k)
 		if _old_tex and _blend < 1.0:
 			_tex_feet(_old_tex, off, Vector2(sx, sy * squeeze) * _old_scale, sway, Color(1, 1, 1, 1.0 - _blend))
+
+	## Escudo de los canteros (3+ infectados): anillo cian con raíces que lo cruzan.
+	func _draw_shield_ring(h: float) -> void:
+		var c := Vector2(0, -h * 0.5)
+		var r := Vector2(h * 0.42, h * 0.52)
+		var pulse := 0.5 + 0.5 * sin(t * 4.0)
+		draw_set_transform(c, 0.0, Vector2(1.0, r.y / r.x))
+		draw_circle(Vector2.ZERO, r.x, Color(0.45, 0.25, 0.7, 0.08 + 0.05 * pulse))
+		draw_arc(Vector2.ZERO, r.x, 0.0, TAU, 48, Color(0.5, 1.0, 1.0, 0.45 + 0.35 * pulse), 3.0)
+		for i in 6:
+			var a := i * TAU / 6.0 + t * 0.4
+			draw_arc(Vector2.ZERO, r.x * 1.04, a, a + 0.5, 8, Color(0.55, 0.3, 0.8, 0.9), 6.0)
+		draw_set_transform(Vector2.ZERO)
+
+	## Forma ROOT: sombra grande, raíces que se agarran al piso y un brillo rojo que late.
+	func _draw_root_aura(k: float) -> void:
+		var pulse := 0.5 + 0.5 * sin(t * 3.2)
+		draw_set_transform(Vector2(0, 4), 0.0, Vector2(1.0, 0.32))
+		draw_circle(Vector2.ZERO, 150.0 * k, Color(0.9, 0.15, 0.2, 0.08 + 0.08 * pulse))
+		draw_circle(Vector2.ZERO, 110.0 * k, Color(0.03, 0.02, 0.05, 0.55))
+		draw_set_transform(Vector2.ZERO)
+		for i in 8:
+			var a := (float(i) / 8.0) * TAU + 0.2
+			var d := Vector2(cos(a) * 150.0, sin(a) * 42.0) * k
+			var mid := d * 0.55 + Vector2(sin(t * 1.5 + i) * 6.0, -6.0)
+			draw_polyline(PackedVector2Array([Vector2(0, -4), mid, d]), Color(0.1, 0.04, 0.14), 9.0)
+			draw_polyline(PackedVector2Array([Vector2(0, -4), mid, d]), Color(0.42, 0.22, 0.6), 5.0)
+			draw_circle(d, 3.0, Color(0.5, 1.0, 1.0, 0.5 + 0.5 * pulse))
 
 	## Dibuja con los pies en el origen; `sway` inclina desde la base (como un tallo).
 	func _tex_feet(tex: Texture2D, off: Vector2, sc: Vector2, sway: float, col: Color) -> void:
@@ -229,6 +262,9 @@ class Bubble extends Node2D:
 
 const ArenaFx := preload("res://scripts/combat/boss_arena_fx.gd")
 const ARENA_PNG := "res://assets/sprites/arenas/arena_rootkit.png"
+## Fase 3: el invernadero destrozado (mismo encuadre; los recortes usan los mismos rectángulos).
+const ARENA_CAOS_PNG := "res://assets/sprites/arenas/arena_rootkit_caos.png"
+
 const ARENA_IMG := Vector2(1672, 941)
 ## Rectángulo de cada cantero en píxeles del PNG (borde negro incluido), medido sobre arena_rootkit.png.
 ## Orden: izquierda arriba→abajo, derecha arriba→abajo.
@@ -267,6 +303,19 @@ class Bed extends Node2D:
 	var _spore_t := 0.0
 	var _hurt: Area2D
 	var _hurt_shape: CollisionShape2D
+	var caos := false
+
+	## Textura del fondo según la fase (normal o caos). (Estática aquí: las clases internas no ven
+	## las funciones estáticas del script.)
+	static func arena_tex(on: bool) -> Texture2D:
+		var path := ARENA_CAOS_PNG if on else ARENA_PNG
+		return load(path) if ResourceLoader.exists(path) else null
+
+	## Fase 3: los recortes del cantero salen del fondo destrozado.
+	func set_caos(on: bool) -> void:
+		caos = on
+		_tex = Bed.arena_tex(on)
+		queue_redraw()
 	var rect := Rect2()          ## en coordenadas de la arena
 	var breath := 0.0            ## 0..1 (lo sube el núcleo cuando está debajo)
 	var breathing := false
@@ -688,6 +737,12 @@ class Core extends Node2D:
 	var _dur := 1.0
 	var _trail: Array = []       ## [pos, age, seed]
 	var _since := 0.0
+	var shield := false          ## fase 3: 3+ canteros infectados -> jaula de raíces, los golpes rebotan
+	var bounce_t := 0.0
+
+	## Un golpe rebotó en el escudo (destello y anillo).
+	func bounce() -> void:
+		bounce_t = 0.4
 
 	func _ready() -> void:
 		z_index = 0
@@ -798,6 +853,35 @@ class Core extends Node2D:
 				draw_set_transform(Vector2.ZERO)
 			else:
 				draw_circle(pos + Vector2(0, -50), 40.0, CORE)
+			if shield:
+				_draw_shield()
+
+	## Jaula de raíces moradas con un anillo cian: el núcleo está protegido por los canteros.
+	func _draw_shield() -> void:
+		var c := pos + Vector2(0, -52)
+		var r := Vector2(64, 70)
+		var pulse := 0.5 + 0.5 * sin(t * 5.0)
+		draw_set_transform(c, 0.0, Vector2(1.0, r.y / r.x))
+		draw_circle(Vector2.ZERO, r.x, Color(0.45, 0.2, 0.65, 0.16 + 0.06 * pulse))
+		draw_arc(Vector2.ZERO, r.x, 0.0, TAU, 40, Color(0.5, 1.0, 1.0, 0.55 + 0.35 * pulse), 3.0)
+		draw_set_transform(Vector2.ZERO)
+		for k in 7:
+			var a0 := -PI + k * PI / 6.0
+			var pts := PackedVector2Array()
+			for i in 9:
+				var u := i / 8.0
+				var rr := lerpf(1.15, 0.92, sin(u * PI))
+				var p := c + Vector2(cos(a0) * r.x * rr, sin(a0) * r.y * rr) * (1.0 - u) + Vector2(sin(u * 6.0 + k + t * 2.0) * 3.0, 0) \
+						+ Vector2(0, r.y * 0.9) * u
+				pts.append(p)
+			draw_polyline(pts, Color(0.12, 0.04, 0.16), 7.0)
+			draw_polyline(pts, Color(0.55, 0.3, 0.8), 4.0)
+		if bounce_t > 0.0:
+			var k2 := bounce_t / 0.4
+			draw_set_transform(c, 0.0, Vector2(1.0, r.y / r.x))
+			draw_arc(Vector2.ZERO, r.x * (1.0 + (1.0 - k2) * 0.5), 0.0, TAU, 40, Color(1, 1, 1, k2), 5.0)
+			draw_circle(Vector2.ZERO, r.x, Color(0.7, 1.0, 1.0, 0.35 * k2))
+			draw_set_transform(Vector2.ZERO)
 
 	## Mancha de tierra removida (oscura) bajo cada grieta: se lee sobre la grava clara.
 	func _soil(at: Vector2, r: Vector2, a: float) -> void:
@@ -989,6 +1073,11 @@ class Tank extends Node2D:
 	func refill() -> void:
 		water = 1.0
 
+	func set_caos(on: bool) -> void:
+		if _glass:
+			_glass.set("_tex", Bed.arena_tex(on))
+			_glass.queue_redraw()
+
 	func _process(delta: float) -> void:
 		t += delta
 		if spraying:
@@ -1078,6 +1167,10 @@ class Hose extends Node2D:
 		_spray_left = 0.0
 		if tank:
 			tank.spraying = false
+
+	func set_caos(on: bool) -> void:
+		_tex = Bed.arena_tex(on)
+		queue_redraw()
 
 	## Riega `dur` s hacia `dir` (Vector2.ZERO = hacia donde mira el jugador). Lo usa K y las pruebas.
 	func spray(dur: float, dir: Vector2 = Vector2.ZERO) -> void:
@@ -1329,3 +1422,265 @@ class RootSweep extends RHazard:
 				x += dir * seg
 		else:
 			draw_line(Vector2(start, y), Vector2(h, y), Color(0.4, 0.2, 0.5, a), 18.0)
+
+
+
+# ====================================================================================
+# FASE 3: ROOT toma el invernadero
+# ====================================================================================
+
+## LLUVIA DE VIDRIO: la sombra de cada vidrio crece en el piso; cae y se rompe en astillas.
+class GlassShard extends RHazard:
+	const R := 40.0
+	var delay := 0.0
+	var warn := 0.95
+	var dmg := 1
+	var t := 0.0
+	var spin := 0.0
+	var _landed := false
+	var _bits: Array = []        ## [pos, vel, rot, spin]
+
+	func _ready() -> void:
+		z_index = 1
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		spin = randf_range(-0.6, 0.6)
+
+	func _process(delta: float) -> void:
+		t += delta
+		var lt := t - delay
+		if lt < 0.0:
+			return
+		if not _landed and lt >= warn:
+			_landed = true
+			for v in victims():
+				_victim = v
+				var d := player_feet() - global_position
+				if (d.x * d.x) / (R * R) + (d.y * d.y) / (R * R * 0.3) <= 1.0 and first_hit():
+					hurt(dmg, true)
+			_victim = null
+			for i in 6:
+				var a := randf_range(PI * 1.05, TAU * 0.97)
+				_bits.append([Vector2.ZERO, Vector2.from_angle(a) * randf_range(90.0, 180.0), randf() * TAU, randf_range(-9.0, 9.0)])
+			GameFeel.dust(get_parent(), global_position, 4, Vector2.ZERO, 4.0, Vector2(16.0, 5.0))
+		if _landed:
+			for b in _bits:
+				b[1].y += 520.0 * delta
+				b[0] += b[1] * delta
+				if b[0].y > 6.0:
+					b[0].y = 6.0
+					b[1] *= 0.3
+				b[2] += b[3] * delta
+		if lt >= warn + 0.7:
+			queue_free()
+			return
+		queue_redraw()
+
+	func _draw() -> void:
+		var lt := t - delay
+		if lt < 0.0:
+			return
+		var k := clampf(lt / warn, 0.0, 1.0)
+		if not _landed:
+			# sombra que crece: dice dónde va a caer
+			ellipse(Vector2.ZERO, Vector2(R, R * 0.42) * (0.45 + 0.55 * k), Color(0.0, 0.0, 0.0, 0.4 + 0.35 * k))
+			ellipse_line(Vector2.ZERO, Vector2(R, R * 0.42), Color(DANGER, 0.55 + 0.45 * k), 3.0)
+			# destello donde va a caer
+			var gl := 4.0 + 6.0 * k
+			draw_line(Vector2(-gl, 0), Vector2(gl, 0), Color(0.75, 1.0, 0.95, 0.5 + 0.5 * k), 2.0)
+			draw_line(Vector2(0, -gl * 0.6), Vector2(0, gl * 0.6), Color(0.75, 1.0, 0.95, 0.5 + 0.5 * k), 2.0)
+			var fall := clampf((lt - (warn - 0.45)) / 0.45, 0.0, 1.0)
+			if lt >= warn - 0.45:
+				var tex := Spr.tex("boss_rootkit_p_glass")
+				var y := lerpf(-420.0, -8.0, fall * fall)
+				if tex:
+					var s := 52.0 / maxf(tex.get_width(), tex.get_height())
+					draw_set_transform(Vector2(0, y), spin, Vector2(s, s))
+					draw_texture(tex, -tex.get_size() * 0.5)
+					draw_set_transform(Vector2.ZERO)
+				else:
+					draw_colored_polygon(PackedVector2Array([Vector2(-10, y - 20), Vector2(10, y - 14), Vector2(2, y + 12)]), Color(0.7, 1.0, 0.9, 0.8))
+			return
+		var a := clampf(1.0 - (lt - warn - 0.35) / 0.35, 0.0, 1.0)
+		var sm := Spr.tex("boss_rootkit_p_glass_s")
+		for b in _bits:
+			if sm:
+				var s2 := 22.0 / maxf(sm.get_width(), sm.get_height())
+				draw_set_transform(b[0], b[2], Vector2(s2, s2))
+				draw_texture(sm, -sm.get_size() * 0.5, Color(1, 1, 1, a))
+				draw_set_transform(Vector2.ZERO)
+			else:
+				draw_rect(Rect2(b[0] - Vector2(3, 3), Vector2(6, 6)), Color(0.7, 1.0, 0.9, a))
+
+
+## LÍNEA DE RAÍCES: un carril marcado desde el jefe hacia el jugador; las raíces brotan a lo largo.
+class RootLine extends RHazard:
+	const SEG := 46.0
+	var dir := Vector2.RIGHT
+	var length := 600.0
+	var warn := 0.8
+	var every := 0.045
+	var band := 34.0
+	var dmg := 2
+	var t := 0.0
+
+	func _ready() -> void:
+		z_index = 2
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+
+	func _segs() -> int:
+		return int(length / SEG)
+
+	func _process(delta: float) -> void:
+		t += delta
+		var n := _segs()
+		if t >= warn:
+			var upto := mini(n, int((t - warn) / every) + 1)
+			for v in victims():
+				_victim = v
+				var f := player_feet() - global_position
+				var along := f.dot(dir)
+				var side := absf(f.dot(dir.orthogonal()))
+				if along >= 0.0 and along <= upto * SEG and side < band and first_hit():
+					hurt(dmg, true)
+			_victim = null
+		if t > warn + n * every + 0.7:
+			queue_free()
+			return
+		queue_redraw()
+
+	func _draw() -> void:
+		var n := _segs()
+		var nrm := dir.orthogonal()
+		if t < warn:
+			var k := t / warn
+			var a := Vector2.ZERO
+			var b := dir * length
+			draw_colored_polygon(PackedVector2Array([a + nrm * band, b + nrm * band, b - nrm * band, a - nrm * band]), Color(DANGER, 0.1 + 0.18 * k))
+			draw_line(a + nrm * band, b + nrm * band, Color(DANGER, 0.75), 2.0)
+			draw_line(a - nrm * band, b - nrm * band, Color(DANGER, 0.75), 2.0)
+			# grietas que avanzan por el carril
+			for i in n:
+				if float(i) / n > k:
+					break
+				var p := dir * (i + 0.5) * SEG
+				draw_line(p - nrm * 8.0, p + nrm * 8.0 + dir * 10.0, Color(0.15, 0.08, 0.05, 0.8), 3.0)
+			return
+		var tip := Spr.tex("boss_rootkit_p_root_tip")
+		var fade := clampf(1.0 - (t - warn - n * every - 0.3) / 0.4, 0.0, 1.0)
+		for i in n:
+			var lt := t - warn - i * every
+			if lt < 0.0:
+				break
+			var up := clampf(lt / 0.12, 0.0, 1.0)
+			var p := dir * (i + 0.5) * SEG + nrm * (sin(i * 2.7) * 8.0)
+			draw_set_transform(p, 0.0, Vector2(1.0, 0.45))
+			draw_circle(Vector2.ZERO, 22.0, Color(0.16, 0.1, 0.05, 0.8 * fade))
+			draw_set_transform(Vector2.ZERO)
+			if tip:
+				var s := 70.0 / float(tip.get_height()) * up
+				draw_set_transform(p, sin(i * 1.9) * 0.25, Vector2(s, s))
+				draw_texture(tip, Vector2(-tip.get_width() * 0.5, -tip.get_height()), Color(1, 1, 1, fade))
+				draw_set_transform(Vector2.ZERO)
+			else:
+				draw_line(p, p + Vector2(0, -60.0 * up), Color(0.4, 0.2, 0.5, fade), 10.0)
+
+
+## DRENAJE: energía verde/cian que corre de un cantero infectado al jefe mientras se cura.
+## Se corta (con chispa) si limpian el cantero o termina el drenaje.
+class DrainStream extends Node2D:
+	var bed: Bed
+	var boss: Node2D
+	var tok := 0
+	var t := 0.0
+	var _cut := 0.0
+	var _cut_at := Vector2.ZERO
+
+	func _ready() -> void:
+		z_as_relative = false
+		z_index = 4
+		add_to_group("rootkit_drain")
+
+	func live() -> bool:
+		return _cut <= 0.0 and is_instance_valid(bed) and bed.infected and is_instance_valid(boss) \
+				and int(boss.get("_tok")) == tok
+
+	func _from() -> Vector2:
+		return bed.rect.get_center() + Vector2(0, -10)
+
+	func _to() -> Vector2:
+		return boss.call("lock_point")
+
+	func _process(delta: float) -> void:
+		t += delta
+		if _cut > 0.0:
+			_cut -= delta
+			if _cut <= 0.0:
+				queue_free()
+				return
+		elif not live():
+			_cut = 0.35
+			_cut_at = _from() if is_instance_valid(bed) else global_position
+		queue_redraw()
+
+	func _point(a: Vector2, b: Vector2, u: float) -> Vector2:
+		var mid := (a + b) * 0.5 + Vector2(0, -90.0)
+		var p := a.lerp(mid, u).lerp(mid.lerp(b, u), u)
+		var nrm := (b - a).normalized().orthogonal()
+		return p + nrm * sin(u * 9.0 - t * 7.0) * 7.0 * sin(u * PI)
+
+	func _draw() -> void:
+		if _cut > 0.0:
+			var k := _cut / 0.35
+			for i in 6:
+				var d := Vector2.from_angle(i * TAU / 6.0 + t * 3.0) * (1.0 - k) * 26.0
+				draw_line(_cut_at + d * 0.4, _cut_at + d, Color(0.6, 1.0, 0.8, k), 2.0)
+			return
+		if not is_instance_valid(bed) or not is_instance_valid(boss):
+			return
+		var a := _from()
+		var b := _to()
+		var pts := PackedVector2Array()
+		for i in 25:
+			pts.append(_point(a, b, i / 24.0))
+		draw_polyline(pts, Color(0.1, 0.35, 0.2, 0.55), 9.0)
+		draw_polyline(pts, Color(0.45, 1.0, 0.6, 0.8), 4.0)
+		draw_polyline(pts, Color(0.8, 1.0, 1.0, 0.9), 1.5)
+		# gotas de energía que viajan hacia el jefe (verde -> cian)
+		for k in 7:
+			var u := fmod(t * 0.9 + k / 7.0, 1.0)
+			var c := Color(0.45, 1.0, 0.5).lerp(Color(0.5, 1.0, 1.0), u)
+			draw_circle(_point(a, b, u), 5.0 + 2.0 * sin(t * 10.0 + k), c)
+		draw_circle(a, 12.0 + 3.0 * sin(t * 8.0), Color(0.45, 1.0, 0.6, 0.35))
+
+
+## Grava que sale volando al romper el suelo (cambio a la forma ROOT).
+class GravelBurst extends Node2D:
+	var t := 0.0
+	var _bits: Array = []        ## [pos, vel, size, col]
+
+	func _ready() -> void:
+		z_index = 8
+		for i in 34:
+			var a := randf_range(PI * 1.02, TAU * 0.98)
+			var c := Color(0.55, 0.5, 0.44) if i % 3 else Color(0.3, 0.2, 0.12)
+			_bits.append([Vector2(randf_range(-40, 40), randf_range(-10, 4)), Vector2.from_angle(a) * randf_range(180.0, 460.0), randf_range(4.0, 9.0), c])
+
+	func _process(delta: float) -> void:
+		t += delta
+		for b in _bits:
+			b[1].y += 900.0 * delta
+			b[0] += b[1] * delta
+		if t > 1.3:
+			queue_free()
+			return
+		queue_redraw()
+
+	func _draw() -> void:
+		var a := clampf(1.3 - t, 0.0, 1.0)
+		for b in _bits:
+			var c: Color = b[3]
+			draw_rect(Rect2(b[0] - Vector2(b[2], b[2]) * 0.5, Vector2(b[2], b[2])), Color(c, a))
+		if t < 0.25:
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.0, 0.4))
+			draw_arc(Vector2.ZERO, 40.0 + t * 600.0, 0.0, TAU, 32, Color(0.9, 0.85, 0.7, 1.0 - t * 4.0), 6.0)
+			draw_set_transform(Vector2.ZERO)

@@ -200,8 +200,10 @@ func _run() -> void:
 	var need := int(boss.get("hp")) - int(int(boss.get("MAX_HP")) * float(boss.get("PHASE_AT")[1])) + 1
 	boss.call("take_hit", need * 4, boss.global_position)
 	_check("baja del umbral -> fase 3 ROOT", int(boss.get("phase")) == 3 and phases.size() == 2 and phases[1][1] == "ROOT")
-	await _wait_state(boss, ["idle", "attack"], 6.0)
+	await _wait_state(boss, ["idle", "attack"], 18.0)
+	boss.set("_cd", 99.0)
 	_check("fase 3 dibuja la forma ROOT a ~2x", str(boss.get("body").call("_sprite_name")).begins_with("root_") and float(boss.get("body").call("draw_scale")) > 1.1)
+	await _root_checks(arena, boss)
 	# --- muerte: emite defeated (sin la pantalla de victoria, que guardaría la partida)
 	var won := [false]
 	arena.call("_lock_player", true)
@@ -210,8 +212,190 @@ func _run() -> void:
 	boss.set("state", "idle")
 	boss.call("take_hit", (int(boss.get("hp")) + 5) * 4, boss.global_position)
 	_check("vida a 0 -> defeated", won[0] and str(boss.get("state")) == "dead" and int(boss.get("hp")) == 0)
+	await _reset_checks()
 	await _coop_checks()
 	_finish()
+
+
+## Task 6: ROOT toma el invernadero (fondo caos, drenaje, escudo del núcleo, raíces y lluvia de vidrio).
+func _root_checks(arena: Node, boss: Node) -> void:
+	var beds: Array = boss.get("beds")
+	var bd: Node = arena.get("_backdrop")
+	await _wait(1.0)
+	_check("fase 3: el fondo pasa a _caos (y los canteros lo siguen)", bd != null and float(bd.get("_mix")) > 0.9 and bool(boss.get("caos")) and bool(beds[0].get("caos")))
+	# fotos: ROOT en el cantero de abajo a la derecha (lejos del HUD) y el jugador frente a él
+	if int(boss.get("core_bed")) != 5:
+		await _wait_state(boss, ["idle"], 6.0)
+		boss.call("move_core", 5)
+		await _wait_state(boss, ["idle"], 8.0)
+	boss.set("_move_t", 999.0)
+	boss.set("_cd", 99.0)
+	var p: Node2D = arena.get("player")
+	p.global_position = boss.global_position + Vector2(-330, -40)
+	await _wait(0.6)
+	await _shot("rootkit_t6_root")
+	boss.set("_infect_t", 99.0)
+	for b in beds:
+		b.call("clean")
+	await _wait(0.3)
+	# DRENAJE: cura mientras haya canteros infectados; limpiarlos lo corta
+	var tom: Array = []
+	for i in beds.size():
+		if i != int(boss.get("core_bed")):
+			tom.append(i)
+	boss.call("infect", tom[0])
+	boss.call("infect", tom[1])
+	await _wait(1.1)
+	boss.set("hp", 20)
+	await _wait_state(boss, ["idle"], 6.0)
+	boss.set("_cd", 99.0)
+	boss.call("start_attack", "drain")
+	await _wait(1.2)
+	var streams := get_tree().get_nodes_in_group("rootkit_drain").size()
+	_check("drenaje: un chorro por cantero infectado (%d)" % streams, streams == 2)
+	_check("drenaje: cura mientras hay canteros infectados (20 -> %d)" % int(boss.get("hp")), int(boss.get("hp")) > 20)
+	beds[tom[0]].call("clean")
+	beds[tom[1]].call("clean")
+	await _wait(0.3)
+	var h1 := int(boss.get("hp"))
+	await _wait(0.8)
+	_check("drenaje: limpiar los canteros lo corta (sin curar más)", int(boss.get("hp")) == h1 and get_tree().get_nodes_in_group("rootkit_drain").filter(func(n: Node) -> bool: return bool(n.call("live"))).is_empty())
+	_check("drenaje vuelve a idle", await _wait_state(boss, ["idle", "exposed"], 4.0))
+	boss.set("_cd", 99.0)
+	# ESCUDO: con 3+ canteros infectados el núcleo expuesto no recibe daño
+	await _wait_state(boss, ["idle"], 6.0)
+	boss.set("_cd", 99.0)
+	boss.set("_move_t", 99.0)
+	for k in 3:
+		boss.call("infect", tom[k])
+	await _wait(1.1)
+	boss.get("core").call("expose", 3.0)
+	await _wait(0.2)
+	var hs := int(boss.get("hp"))
+	boss.call("take_hit", 8, boss.global_position)
+	_check("escudo: con 3 canteros infectados el núcleo no recibe daño", int(boss.get("hp")) == hs and bool(boss.get("core").get("shield")))
+	await _wait(0.1)
+	await _shot("rootkit_t6_shield")
+	beds[tom[2]].call("clean")
+	await _wait(0.1)
+	boss.call("take_hit", 8, boss.global_position)
+	_check("escudo: con 2 infectados vuelve a recibir daño", int(boss.get("hp")) < hs)
+	await _wait_state(boss, ["idle"], 6.0)
+	boss.set("_cd", 99.0)
+	# foto: drenaje con 3 chorros y el escudo alrededor de ROOT
+	boss.call("infect", tom[2])
+	await _wait(1.1)
+	boss.set("hp", 20)
+	await _wait_state(boss, ["idle"], 6.0)
+	boss.set("_cd", 99.0)
+	boss.call("start_attack", "drain")
+	await _wait(1.0)
+	await _shot("rootkit_t6_drain")
+	await _wait_state(boss, ["idle", "exposed"], 5.0)
+	boss.set("_cd", 99.0)
+	for b in beds:
+		b.call("clean")
+	# ataques de la fase 3
+	_check("POOL[3] tiene root_line, glass_rain y drain", ["root_line", "glass_rain", "drain"].all(func(a: String) -> bool: return a in boss.get("POOL")[3]))
+	for a in boss.get("POOL")[3]:
+		boss.set("_cd", 99.0)
+		await _wait_state(boss, ["idle"], 8.0)
+		var t0 := Time.get_ticks_msec()
+		boss.call("start_attack", a)
+		if a == "glass_rain":
+			await _wait(1.0)
+			var shards := get_tree().get_nodes_in_group("boss_hazard").filter(func(h: Node) -> bool: return "spin" in h).size()
+			_check("lluvia de vidrio: sombras en el piso (%d)" % shards, shards >= 5)
+			await _wait(0.3)
+			await _shot("rootkit_t6_glass")
+		var back := await _wait_state(boss, ["idle", "exposed"], 7.0)
+		_check("fase 3: %s vuelve a idle (%.1f s)" % [a, (Time.get_ticks_msec() - t0) / 1000.0], back)
+	boss.set("_cd", 99.0)
+
+
+## Review Focus 5: perder en la fase 3 y reintentar, y salir con Esc: todo vuelve a empezar.
+func _reset_checks() -> void:
+	get_tree().reload_current_scene()
+	await _wait(0.6)
+	var arena := await _wait_scene("res://scenes/combat/boss_test.tscn", 10.0)
+	if arena == null:
+		_check("reintento: arena carga", false)
+		return
+	var boss: Node = arena.get("boss")
+	_god(arena)
+	await _wait_state(boss, ["idle"], 25.0)
+	await _dirty(arena, boss, 3)
+	_check("antes de perder: fase 3, caos, manguera tomada, esporas", int(boss.get("phase")) == 3 and bool(boss.get("caos")) and boss.get("hose").get("holder") != null)
+	arena.call("_lose")
+	await _wait(1.6)
+	get_tree().reload_current_scene()
+	await _wait(0.6)
+	var arena2 := await _wait_scene("res://scenes/combat/boss_test.tscn", 10.0)
+	await _fresh("reintento", arena2)
+	# Esc: sale de la arena; al volver a entrar todo está como nuevo
+	var boss2: Node = arena2.get("boss")
+	_god(arena2)
+	await _wait_state(boss2, ["idle"], 25.0)
+	await _dirty(arena2, boss2, 2)
+	var ev := InputEventAction.new()
+	ev.action = "back"
+	ev.pressed = true
+	Input.parse_input_event(ev)
+	var tt := 0.0
+	while tt < 6.0 and is_instance_valid(arena2) and get_tree().current_scene == arena2:
+		await _wait(0.1)
+		tt += 0.1
+	await _wait(0.3)
+	_check("Esc: sale de la arena sin dejar peligros ni chorros", not is_instance_valid(arena2) and get_tree().get_nodes_in_group("boss_hazard").is_empty() and get_tree().get_nodes_in_group("rootkit_drain").is_empty())
+	ArenaScript.retry = true
+	get_tree().change_scene_to_file("res://scenes/combat/boss_test.tscn")
+	await _wait(0.5)
+	var arena3 := await _wait_scene("res://scenes/combat/boss_test.tscn", 10.0)
+	await _fresh("Esc", arena3)
+	ArenaScript.retry = false
+
+
+## Deja la pelea "sucia": fase `to`, canteros infectados, manguera tomada y el jugador en las esporas.
+func _dirty(arena: Node, boss: Node, to: int) -> void:
+	while int(boss.get("phase")) < to:
+		boss.call("debug_next_phase")
+		await _wait_state(boss, ["idle", "attack", "burrowed", "exposed"], 18.0)
+	boss.set("_cd", 99.0)
+	boss.set("_infect_t", 99.0)
+	var beds: Array = boss.get("beds")
+	# la lechuga más cerca del tanque (con la manguera en la mano)
+	var fa: Vector2 = boss.get("tank").call("faucet")
+	var li := -1
+	for i in beds.size():
+		if str(beds[i].get("kind")) == "lettuce" and i != int(boss.get("core_bed")):
+			if li < 0 or (beds[i].call("spore_center") as Vector2).distance_to(fa) < (beds[li].call("spore_center") as Vector2).distance_to(fa):
+				li = i
+	boss.call("infect", li)
+	await _wait(1.1)
+	var p: Node2D = arena.get("player")
+	var hose: Node = boss.get("hose")
+	p.global_position = (boss.get("tank").call("faucet") as Vector2) + Vector2(-60, 10)
+	await _wait(0.1)
+	hose.call("grab", p)
+	p.global_position = beds[li].call("spore_center")
+	await _wait(0.2)
+	_check("sucio (fase %d): esporas 0.8 y especial = chorro " % to, is_equal_approx(float(p.get("spore_mult")), 0.8) and (p.get("class_controller").get("special_override") as Callable).is_valid())
+
+
+## Todo como nuevo: canteros sanos, tanque lleno, manguera en el tanque, fondo normal, especial y velocidad.
+func _fresh(tag: String, arena: Node) -> void:
+	if arena == null:
+		_check("%s: arena carga" % tag, false)
+		return
+	var boss: Node = arena.get("boss")
+	await _wait(0.5)
+	var p: Node2D = arena.get("player")
+	var beds: Array = boss.get("beds")
+	_check("%s: canteros sanos" % tag, beds.size() == 6 and beds.all(func(b: Node) -> bool: return not bool(b.get("infected")) and not bool(b.get("caos"))))
+	_check("%s: tanque lleno y manguera en el tanque" % tag, is_equal_approx(float(boss.get("tank").get("water")), 1.0) and boss.get("hose").get("holder") == null)
+	var bd: Node = arena.get("_backdrop")
+	_check("%s: fondo normal (fase 1)" % tag, int(boss.get("phase")) == 1 and not bool(boss.get("caos")) and (bd == null or float(bd.get("_mix")) == 0.0))
+	_check("%s: especial de la clase y velocidad normal" % tag, not (p.get("class_controller").get("special_override") as Callable).is_valid() and is_equal_approx(float(p.get("spore_mult")), 1.0))
 
 
 ## Task 5: ADMIN infecta los canteros (torretas de tomate, lechugas con esporas, barrido de raíces).

@@ -43,18 +43,26 @@ const CENTER := Vector2(0, -80)
 const POOL := {
 	1: ["whip", "seeds", "ambush"],
 	2: ["whip", "seeds", "ambush", "root_sweep"],
-	3: ["whip", "seeds", "ambush"],
+	3: ["whip", "seeds", "root_sweep", "root_line", "glass_rain", "drain"],
 }
-const NAMES := {"whip": "LATIGAZO", "seeds": "SEMILLAS", "ambush": "¡DE ABAJO!", "root_sweep": "BARRIDO"}
+const NAMES := {"whip": "LATIGAZO", "seeds": "SEMILLAS", "ambush": "¡DE ABAJO!", "root_sweep": "BARRIDO",
+		"root_line": "RAÍCES", "glass_rain": "LLUVIA DE VIDRIO", "drain": "DRENAJE"}
 ## Pose del sprite al soltar cada ataque (boss_rootkit_<pose>) y al prepararlo.
 ## (atk8: lash_0 = semillas cargando con la flor cerrada, spore_0 = sale de golpe; ver slice_rootkit_sheets.py)
-const ATK_POSE := {"whip": "whip_0", "seeds": "seed_0", "ambush": "spore_0", "root_sweep": "root_0"}
-const WIND_POSE := {"whip": "wind_0", "seeds": "lash_0", "ambush": "sprout_sink_0", "root_sweep": "wind_0"}
+const ATK_POSE := {"whip": "whip_0", "seeds": "seed_0", "ambush": "spore_0", "root_sweep": "root_0", "root_line": "root_slam_0", "glass_rain": "root_roar_0", "drain": "root_drain_0"}
+const WIND_POSE := {"whip": "wind_0", "seeds": "lash_0", "ambush": "sprout_sink_0", "root_sweep": "wind_0", "root_line": "root_roar_0", "glass_rain": "root_roar_0", "drain": "root_drain_0"}
 const WHIP_DMG := 2
 const SWEEP_DMG := 2
-## Fase 2: como mucho MAX_INFECTED canteros tomados a la vez; intenta uno nuevo cada INFECT_EVERY s.
-const MAX_INFECTED := 2
-const INFECT_EVERY := 3.5
+## Canteros tomados a la vez como máximo en cada fase (1, 2, 3) y cada cuánto intenta uno nuevo.
+const MAX_INFECTED := [0, 2, 4]
+const INFECT_EVERY := [3.5, 3.5, 2.8]
+## Fase 3: con SHIELD_AT o más canteros infectados el núcleo tiene escudo (los golpes rebotan).
+const SHIELD_AT := 3
+## DRENAJE: se cura DRAIN_HEAL de vida por cantero infectado por segundo durante DRAIN_TIME s.
+const DRAIN_TIME := 3.0
+const DRAIN_HEAL := 2
+const GLASS_DMG := 1
+const LINE_DMG := 2
 const SEED_DMG := 1
 const AMBUSH_DMG := 2
 ## Segundos entre mudanzas del núcleo (mientras el brote está afuera).
@@ -102,7 +110,10 @@ var _move_t := 5.0
 var _hinted := false          ## ya salió la línea del sistema de la primera vez bajo tierra
 var _water_dazed := false     ## la exposición actual la causó el agua (estado "dazed")
 var _glow_cd := 0.0
-var _infect_t := 99.0         ## fase 2+: s hasta el próximo intento de infectar un cantero
+var _infect_t := 99.0
+var _atk_count := 0           ## fase 3: el núcleo sale después de cada segundo ataque
+var _bounce_cd := 0.0
+var caos := false             ## fase 3: el fondo destrozado (canteros, tanque y manguera lo siguen)         ## fase 2+: s hasta el próximo intento de infectar un cantero
 
 
 func _ready() -> void:
@@ -207,10 +218,15 @@ func _physics_process(delta: float) -> void:
 	if state == "burrowed" and is_instance_valid(core) and core.moving:
 		global_position = core.pos
 	_spores_tick()
+	_bounce_cd = maxf(0.0, _bounce_cd - delta)
+	body.shield = shielded()
+	if is_instance_valid(core):
+		core.shield = shielded()
+		core.bounce_t = maxf(0.0, core.bounce_t - delta)
 	if phase >= 2 and state in ["idle", "attack", "burrowed", "exposed", "dazed"]:
 		_infect_t -= delta
 		if _infect_t <= 0.0:
-			_infect_t = INFECT_EVERY
+			_infect_t = INFECT_EVERY[phase - 1]
 			_auto_infect()
 	match state:
 		"idle":
@@ -226,7 +242,8 @@ func _physics_process(delta: float) -> void:
 
 func _choose_attack() -> void:
 	CoopBoss.retarget(self)
-	var pool: Array = POOL.get(phase, POOL[1]).filter(func(a: String) -> bool: return a != _last)
+	var pool: Array = POOL.get(phase, POOL[1]).filter(func(a: String) -> bool:
+		return a != _last and (a != "drain" or infected_count() > 0))
 	var pick := str(pool[randi() % pool.size()])
 	_last = pick
 	start_attack(pick)
@@ -253,6 +270,11 @@ func _end_attack(tok: int) -> void:
 	body.mood = 0
 	body.recover(0.4)
 	_cd = PAUSE[phase - 1]
+	# fase 3: el núcleo sale más seguido (después de cada segundo ataque)
+	if phase >= 3:
+		_atk_count += 1
+		if _atk_count % 2 == 0:
+			_expose_after(tok)
 
 
 # --- Núcleo bajo tierra -------------------------------------------------------------
@@ -458,11 +480,40 @@ func _wait(time: float, tok: int) -> bool:
 
 func _say(text: String, col: Color = ACCENT, time: float = 1.1) -> void:
 	if _bubble:
-		_bubble.position.y = -body.height() - 30.0
+		# con el núcleo afuera el cuerpo está escondido: el globo va sobre el núcleo
+		var core_out := is_instance_valid(core) and core.exposed
+		_bubble.position.y = (-150.0 if core_out else -body.height() - 30.0)
 		_bubble.show_text(text, col, time)
 
 
 # --- Fase 2: canteros infectados ----------------------------------------------------
+
+## Fase 3: el núcleo está protegido mientras haya SHIELD_AT o más canteros infectados.
+func shielded() -> bool:
+	return phase >= 3 and infected_count() >= SHIELD_AT
+
+
+## El golpe rebota en la jaula de raíces del núcleo (no hace daño).
+func _bounce(from: Vector2) -> void:
+	if is_instance_valid(core):
+		core.bounce()
+	GameFeel.parry_burst(get_parent(), core.pos + Vector2(0, -52) if is_instance_valid(core) else from, 26.0)
+	if _bounce_cd <= 0.0:
+		_bounce_cd = 1.6
+		_say("¡ESCUDO! LIMPIA LOS CANTEROS", Color(0.6, 1.0, 1.0), 1.2)
+
+
+## Fase 3: el fondo, los canteros, el tanque y la manguera pasan al invernadero destrozado.
+func _set_caos(on: bool) -> void:
+	caos = on
+	for b in beds:
+		if is_instance_valid(b):
+			b.set_caos(on)
+	if is_instance_valid(tank):
+		tank.set_caos(on)
+	if is_instance_valid(hose):
+		hose.set_caos(on)
+
 
 func infected_count() -> int:
 	var n := 0
@@ -483,7 +534,7 @@ func infect(i: int) -> void:
 
 ## Infecta un cantero libre (no el del núcleo) si hay menos de MAX_INFECTED.
 func _auto_infect() -> void:
-	if infected_count() >= MAX_INFECTED:
+	if infected_count() >= int(MAX_INFECTED[phase - 1]):
 		return
 	var free: Array = []
 	for i in beds.size():
@@ -637,6 +688,119 @@ func _atk_root_sweep(tok: int) -> void:
 	_end_attack(tok)
 
 
+## Sacude la cámara de cada jugador.
+func _shake(strength: float, time: float) -> void:
+	for v in _victims():
+		var cam := (v as Node).get_node_or_null("Camera2D") as Camera2D
+		if cam == null:
+			continue
+		var tw := cam.create_tween()
+		var steps := maxi(2, int(time / 0.035))
+		for k in steps:
+			var st := strength * (1.0 - float(k) / steps)
+			tw.tween_property(cam, "offset", Vector2(randf_range(-st, st), randf_range(-st, st)), 0.035)
+		tw.tween_property(cam, "offset", Vector2.ZERO, 0.04)
+
+
+## LÍNEA DE RAÍCES (fase 3): un carril marcado hacia el jugador y raíces gigantes que brotan a lo largo.
+func _atk_root_line(tok: int) -> void:
+	body.windup(0.7)
+	var target := _player_feet() if _player_ok() else global_position + Vector2(body.face * 300.0, 0)
+	var dir := (target - global_position)
+	dir = Vector2(body.face, 0) if dir.length() < 1.0 else dir.normalized()
+	var ln := Fx.RootLine.new()
+	ln.boss = self
+	ln.player = player
+	ln.dir = dir
+	ln.dmg = LINE_DMG
+	ln.length = 760.0
+	get_parent().add_child(ln)
+	ln.global_position = global_position + dir * 40.0
+	if not await _wait(ln.warn, tok):
+		return
+	body.act(0.6)
+	_shake(5.0, 0.4)
+	if not await _wait(ln._segs() * ln.every + 0.5, tok):
+		return
+	_end_attack(tok)
+
+
+## LLUVIA DE VIDRIO (fase 3): el techo se rompe; cada vidrio marca su sombra en el piso antes de caer.
+func _atk_glass_rain(tok: int) -> void:
+	body.windup(0.5)
+	if not await _wait(0.5, tok):
+		return
+	body.act(0.8)
+	_shake(4.0, 0.5)
+	var spots: Array = []
+	for v in _victims():
+		var f: Vector2 = (v as Node2D).global_position + Vector2(0, 12)
+		spots.append(f)
+		for i in 3:
+			spots.append(f + Vector2(randf_range(-150, 150), randf_range(-90, 90)))
+	for i in 5:
+		spots.append(Vector2(randf_range(arena_rect.position.x + 40, arena_rect.end.x - 40), randf_range(arena_rect.position.y + 60, arena_rect.end.y - 30)))
+	var i2 := 0
+	for at in spots:
+		var g := Fx.GlassShard.new()
+		g.boss = self
+		g.player = player
+		g.dmg = GLASS_DMG
+		g.delay = i2 * 0.11
+		get_parent().add_child(g)
+		g.global_position = _clamp_floor(at)
+		i2 += 1
+	if not await _wait(0.95 + i2 * 0.11 + 0.3, tok):
+		return
+	_end_attack(tok)
+
+
+## DRENAJE (fase 3): chupa energía de cada cantero infectado y se cura. Limpiar un cantero corta su
+## chorro; si no queda ninguno, el drenaje se corta.
+func _atk_drain(tok: int) -> void:
+	body.pose = "root_drain_0"
+	var cap := int(MAX_HP * PHASE_AT[1])
+	for b in beds:
+		if bool(b.infected):
+			var st := Fx.DrainStream.new()
+			st.bed = b
+			st.boss = self
+			st.tok = tok
+			get_parent().add_child(st)
+	var tt := 0.0
+	var acc := 0.0
+	var shown := 0
+	while tt < DRAIN_TIME:
+		if not await _wait(0.1, tok):
+			return
+		tt += 0.1
+		var live := infected_count()
+		if live <= 0:
+			_say("DRENAJE CORTADO", Color(0.6, 1.0, 0.8), 1.0)
+			break
+		acc += DRAIN_HEAL * live * 0.1
+		var add := int(acc)
+		if add > 0:
+			acc -= add
+			var before := hp
+			hp = mini(cap, hp + add)
+			shown += hp - before
+			if hp != before:
+				hp_changed.emit(hp, MAX_HP)
+		if shown > 0 and fmod(tt + 0.001, 1.0) < 0.1:
+			var num := BossFx.DmgNumber.new()
+			num.text = "+%d" % shown
+			num.color = Color(0.5, 1.0, 0.6)
+			get_parent().add_child(num)
+			num.global_position = lock_point() + Vector2(0, -60)
+			shown = 0
+	body.pose = ""
+	_tok += 1  # corta los chorros que queden
+	var t2 := _tok
+	state = "attack"
+	_end_attack(t2)
+
+
 ## EMBOSCADA: se hunde, la tierra se levanta bajo el jugador (0,7 s de aviso) y sale de golpe.
 ## Al final el núcleo queda expuesto ahí mismo.
 func _atk_ambush(tok: int) -> void:
@@ -685,6 +849,9 @@ func take_hit(amount: int, from: Vector2) -> void:
 		return
 	# el brote solo es la superficie: recibe el 25 %; el núcleo expuesto, todo
 	var exposed := is_instance_valid(core) and core.exposed
+	if exposed and shielded():
+		_bounce(from)
+		return
 	var dmg := amount if exposed else maxi(1, ceili(amount * SPROUT_MULT))
 	var toward := from - _core()
 	toward = Vector2.DOWN if toward.length() < 0.01 else toward.normalized()
@@ -725,9 +892,6 @@ func _enter_phase(n: int) -> void:
 	var tok := _tok
 	state = "transition"
 	body.mood = 2
-	if n >= 3:
-		body.root_form = true
-		_fit_hurtbox()
 	phase_changed.emit(n, phase_title(n - 1))
 	_say(phase_title(n - 1), ACCENT, 1.4)
 	if is_instance_valid(core):
@@ -745,9 +909,31 @@ func _enter_phase(n: int) -> void:
 		if not await Barrage.run(self, n, tok):
 			return
 		_infect_t = 1.0
+	elif n == 3:
+		# 2 -> 3: rompe el piso (grava volando, temblor), ruge y el invernadero queda destrozado
+		body.mood = 0
+		body.bloom = false
+		body.root_form = true
+		_fit_hurtbox()
+		body.pose = "root_burst_0"
+		var gb := Fx.GravelBurst.new()
+		get_parent().add_child(gb)
+		gb.global_position = global_position
+		_shake(9.0, 0.6)
+		GameFeel.dust(get_parent(), global_position, 10, Vector2(0, -60), 7.0, Vector2(70, 14))
+		if not await _wait(0.8, tok):
+			return
+		body.pose = "root_roar_0"
+		_say("ROOT", Color(1, 0.35, 0.35), 1.2)
+		_shake(6.0, 0.9)
+		if not await _wait(1.0, tok):
+			return
+		_set_caos(true)
+		body.pose = ""
+		if not await Barrage.run(self, n, tok):
+			return
+		_infect_t = 0.8
 	else:
-		if n >= 3:
-			body.bloom = false
 		if not await _wait(1.2, tok):
 			return
 	body.mood = 0
@@ -773,10 +959,13 @@ func _stagger() -> void:
 	var tok := _tok
 	state = "stunned"
 	body.mood = 2
+	if body.root_form:
+		body.pose = "root_dazed_0"
 	_say("ERR: PERMISO DENEGADO", Color(1, 0.6, 0.4))
 	staggered.emit()
 	if not await _wait(0.9, tok):
 		return
+	body.pose = ""
 	state = "idle"
 	_cd = 0.5
 	body.mood = 0
