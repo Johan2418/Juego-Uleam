@@ -238,6 +238,13 @@ func _final_checks(arena: Node, boss: Node) -> void:
 	boss.call("take_hit", (int(boss.get("hp")) + 5) * 4, boss.global_position)
 	_check("golpe letal en la fase 3 -> hp 1 y state final", int(boss.get("hp")) == 1 and str(boss.get("state")) == "final")
 	await _wait(1.25)
+	var dive: Node = null
+	for n in boss.get("_finale_nodes"):
+		if is_instance_valid(n) and n.get("_cracks") != null:
+			dive = n
+	_check("dive: pozo en pixel art (grilla, montículos, terrones, polvo)", dive != null and dive.get("P") != null
+		and (dive.get("_mounds") as Array).size() >= 6 and (dive.get("_chunks") as Array).size() > 0
+		and (dive.get("_puffs") as Array).size() > 0)
 	await _shot("rootkit_t7_dive")
 	var tt := 0.0
 	while tt < 6.0 and boss.get("soil") == null:

@@ -1700,48 +1700,169 @@ const CORTE_PNG := "res://assets/sprites/arenas/arena_rootkit_corte.png"
 
 ## El piso se abre alrededor del cantero del núcleo: grietas que corren y un pozo oscuro.
 class SoilCrack extends Node2D:
+	## Todo va pegado a una grilla de P px para que se lea como pixel art (nada de líneas vectoriales).
+	const P := 5.0
+	## Capas del pozo, de afuera hacia adentro: borde de tierra clara -> estratos marrones -> negro.
+	const BANDS := [Color(0.55, 0.38, 0.21), Color(0.43, 0.28, 0.15), Color(0.33, 0.2, 0.11),
+		Color(0.24, 0.14, 0.08), Color(0.15, 0.09, 0.05), Color(0.08, 0.05, 0.03), Color(0.03, 0.02, 0.02)]
+	const DIRT := Color(0.42, 0.27, 0.14)
+	const DIRT_HI := Color(0.62, 0.45, 0.27)
+	const OUTLINE := Color(0.08, 0.05, 0.03)
 	var rect: Rect2              ## cantero (global)
 	var t := 0.0
 	var dur := 1.1
-	var _cracks: Array = []      ## [ángulo, largo, semilla]
+	var _cracks: Array = []      ## [celdas (Array[Vector2]), retraso]
+	var _mounds: Array = []      ## [posición, retraso, giro]
+	var _chunks: Array = []      ## [pos, vel, lado, color, nace, vivo]
+	var _puffs: Array = []       ## [pos, nace, radio]
+	var _specks: Array = []      ## [u, v, banda] piedritas en las paredes del pozo
+	var _next_chunk := 0.0
 
 	func _ready() -> void:
 		z_as_relative = false
 		z_index = -3
-		for i in 16:
-			_cracks.append([i * TAU / 16.0 + randf_range(-0.15, 0.15), randf_range(170.0, 330.0), randf() * 10.0])
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		for i in 14:
+			var a := i * TAU / 14.0 + randf_range(-0.18, 0.18)
+			_cracks.append([_walk(Vector2.ZERO, a, randi_range(34, 62)), randf() * 0.12])
+			# ramas que salen de la grieta principal
+			if i % 2 == 0:
+				var main: Array = _cracks[-1][0]
+				var from: Vector2 = main[int(main.size() * randf_range(0.35, 0.6))]
+				_cracks.append([_walk(from, a + randf_range(0.5, 0.9) * (1 if randf() < 0.5 else -1), randi_range(10, 22)), 0.25 + randf() * 0.1])
+		for i in 7:
+			_mounds.append([Vector2.from_angle(i * TAU / 7.0 + randf() * 0.4), 0.3 + i * 0.06, randf_range(-0.3, 0.3)])
+		for i in 26:
+			_specks.append([randf_range(-0.9, 0.9), randf_range(-1.0, -0.1), randi_range(1, 4)])
+
+	## Grieta: camino en zigzag sobre la grilla, aplanado en Y (vista cenital en 3/4).
+	func _walk(from: Vector2, ang: float, n: int) -> Array:
+		var cells: Array = []
+		var at := from
+		var a := ang
+		for i in n:
+			a += randf_range(-0.35, 0.35)
+			a = lerp_angle(a, ang, 0.3)
+			at += Vector2(cos(a), sin(a) * 0.5)
+			var cell := Vector2(roundf(at.x), roundf(at.y))
+			if cells.is_empty() or cells[-1] != cell:
+				cells.append(cell)
+		return cells
 
 	func _process(delta: float) -> void:
 		t += delta
+		var r := _radius()
+		# terrones y grava que saltan del borde y vuelven a caer dentro
+		_next_chunk -= delta
+		while r > 20.0 and _next_chunk <= 0.0:
+			_next_chunk += 0.035
+			var a := randf() * TAU
+			var pos := Vector2(cos(a) * r, sin(a) * r * 0.42)
+			var inward := -pos.normalized()
+			var vel := Vector2(inward.x * randf_range(30, 120) + randf_range(-40, 40), randf_range(-330, -180))
+			var big := randf() < 0.45
+			_chunks.append([pos, vel, randi_range(2, 3) if big else 1, DIRT if big else Color(0.5, 0.48, 0.44), t, true])
+			if randf() < 0.3:
+				_puffs.append([Vector2(pos.x * 1.12, pos.y * 1.12 + absf(pos.y) * 0.2), t, randf_range(16, 28)])
+		for ch in _chunks:
+			if not ch[5]:
+				continue
+			ch[1] += Vector2(0, 900.0) * delta
+			ch[0] += ch[1] * delta
+			# cae dentro del pozo: desaparece al pasar el borde de adelante
+			var pz: Vector2 = ch[0]
+			if ch[1].y > 0.0 and (pz.x * pz.x) / maxf(r * r, 1.0) + (pz.y * pz.y) / maxf(r * r * 0.18, 1.0) < 0.8:
+				ch[5] = false
+			if t - float(ch[4]) > 1.4:
+				ch[5] = false
+		_chunks = _chunks.filter(func(ch): return ch[5])
+		_puffs = _puffs.filter(func(p): return t - float(p[1]) < 0.7)
 		queue_redraw()
 
+	func _radius() -> float:
+		var k := clampf((t - 0.25) / (dur - 0.25), 0.0, 1.0)
+		return rect.size.x * 0.5 * (1.0 - pow(1.0 - k, 3.0))
+
+	func _snap(v: Vector2) -> Vector2:
+		return Vector2(floorf(v.x / P) * P, floorf(v.y / P) * P)
+
+	## Elipse escalonada (filas de P px), centrada en c.
+	func _pix_ellipse(c: Vector2, rx: float, ry: float, col: Color) -> void:
+		if rx < P or ry < P:
+			return
+		var rows := int(ceilf(ry / P))
+		for j in range(-rows, rows):
+			var y := (j + 0.5) * P
+			var w := rx * sqrt(maxf(0.0, 1.0 - (y * y) / (ry * ry)))
+			w = floorf(w / P) * P
+			if w <= 0.0:
+				continue
+			draw_rect(Rect2(_snap(c) + Vector2(-w, j * P), Vector2(w * 2.0, P)), col)
+
 	func _draw() -> void:
-		var k := clampf(t / dur, 0.0, 1.0)
 		var c := rect.get_center()
+		var crack_k := clampf(t / 0.75, 0.0, 1.0)
+		# 1) grietas de píxeles que se abren desde el centro hacia afuera
+		var glow := 0.55 + 0.45 * sin(t * 18.0)
 		for cr in _cracks:
-			var pts := PackedVector2Array()
-			var n := 7
-			for i in n + 1:
-				var u := float(i) / n * k
-				var d := Vector2.from_angle(float(cr[0])) * float(cr[1]) * u
-				d.y *= 0.5
-				d += Vector2.from_angle(float(cr[0]) + PI * 0.5) * sin(u * 14.0 + float(cr[2])) * 9.0 * u
-				pts.append(c + d)
-			draw_polyline(pts, Color(0.06, 0.03, 0.02), 7.0)
-			draw_polyline(pts, Color(0.45, 0.95, 1.0, 0.7 * k), 2.0)
-		# el pozo se abre (con luz cian de las raíces desde abajo)
-		var r := rect.size.x * 0.5 * k * k
-		draw_set_transform(c, 0.0, Vector2(1.0, 0.42))
-		draw_circle(Vector2.ZERO, r + 14.0, Color(0.32, 0.2, 0.1, k))
-		draw_circle(Vector2.ZERO, r, Color(0.03, 0.02, 0.02))
-		draw_circle(Vector2.ZERO, r * 0.45, Color(0.25, 0.8, 0.85, 0.25 * k))
-		draw_set_transform(Vector2.ZERO)
-		# terrones que saltan del borde
-		for i in 10:
-			var a := i * TAU / 10.0 + t
-			var ph := fmod(t * 1.7 + i * 0.13, 1.0)
-			var at := c + Vector2(cos(a) * (r + 20.0), sin(a) * (r + 20.0) * 0.42) + Vector2(0, -60.0 * ph * (1.0 - ph) * 4.0)
-			draw_rect(Rect2(at - Vector2(4, 4), Vector2(8, 8)), Color(0.36, 0.23, 0.12, k))
+			var cells: Array = cr[0]
+			var k := clampf((crack_k - float(cr[1])) / (1.0 - float(cr[1])), 0.0, 1.0)
+			var n := int(cells.size() * k)
+			for i in n:
+				var at: Vector2 = _snap(c + cells[i] * P)
+				draw_rect(Rect2(at + Vector2(0, P), Vector2(P, P)), DIRT_HI)       # labio iluminado abajo
+				draw_rect(Rect2(at, Vector2(P, P)), OUTLINE)
+				if i % 3 != 2 and i > 2:
+					draw_rect(Rect2(at + Vector2(1, 1), Vector2(P - 2, P - 2)), Color(0.45, 0.95, 1.0, 0.55 * glow * (1.0 - float(i) / cells.size())))
+		# 2) montículos de tierra levantada alrededor (sprite de grieta, nearest)
+		var r := _radius()
+		var mound := Spr.tex("boss_rootkit_crack")
+		if mound:
+			for m in _mounds:
+				var mk := clampf((t - float(m[1])) / 0.18, 0.0, 1.0)
+				if mk <= 0.0:
+					continue
+				var dir: Vector2 = m[0]
+				var at := c + Vector2(dir.x * (r + 46.0), dir.y * (r + 46.0) * 0.42)
+				var s := 1.4 * (1.0 + 0.25 * sin(mk * PI))
+				draw_set_transform(_snap(at), 0.0, Vector2(s, s * mk))
+				draw_texture(mound, Vector2(-mound.get_size().x * 0.5, -mound.get_size().y), Color(1, 1, 1, mk))
+				draw_set_transform(Vector2.ZERO)
+		# 3) el pozo: capas de tierra (degradé marrón -> negro). Las capas internas bajan un poco:
+		#    la pared del fondo muestra los estratos y el labio de adelante queda finito.
+		if r > P * 2.0:
+			var ry := r * 0.42
+			_pix_ellipse(c + Vector2(0, -P), r + P * 3.0, ry + P * 2.0, OUTLINE)
+			for i in BANDS.size():
+				var u := float(i) / BANDS.size()
+				_pix_ellipse(c + Vector2(0, ry * 0.32 * u), r * (1.0 - u * 0.62), ry * (1.0 - u * 0.55), BANDS[i])
+			# piedritas en las paredes del pozo
+			for sp in _specks:
+				var band := int(sp[2])
+				var u2 := float(band) / BANDS.size()
+				var at := c + Vector2(float(sp[0]) * r * (1.0 - u2 * 0.62) * 0.8, float(sp[1]) * ry * (1.0 - u2 * 0.55) * 0.85 + ry * 0.32 * u2)
+				draw_rect(Rect2(_snap(at), Vector2(P, P)), (BANDS[band - 1] as Color).lightened(0.15))
+			# luz cian de las raíces allá abajo
+			var gk := clampf((t - 0.6) / 0.4, 0.0, 1.0) * (0.75 + 0.25 * sin(t * 9.0))
+			_pix_ellipse(c + Vector2(0, ry * 0.42), r * 0.22, ry * 0.18, Color(0.3, 0.85, 0.9, 0.35 * gk))
+			# labio de adelante (tierra iluminada)
+			var lip := floorf(r / P) * P
+			draw_rect(Rect2(_snap(c + Vector2(-lip * 0.7, ry - P)), Vector2(lip * 1.4, P)), DIRT_HI)
+		# 4) polvo: nubes escalonadas que crecen y se desvanecen
+		for pf in _puffs:
+			var pk := (t - float(pf[1])) / 0.7
+			var pr := float(pf[2]) * (0.6 + pk)
+			var pc: Vector2 = c + pf[0] + Vector2(0, -24.0 * pk)
+			_pix_ellipse(pc, pr, pr * 0.7, Color(0.55, 0.43, 0.3, 0.9 * (1.0 - pk)))
+			_pix_ellipse(pc + Vector2(-P, -P), pr * 0.7, pr * 0.45, Color(0.78, 0.66, 0.5, 0.9 * (1.0 - pk)))
+		# 5) terrones (contorno oscuro + brillo) y grava
+		for ch in _chunks:
+			var at := _snap(c + ch[0])
+			var sz := P * float(ch[2])
+			draw_rect(Rect2(at - Vector2(1, 1), Vector2(sz + 2, sz + 2)), OUTLINE)
+			draw_rect(Rect2(at, Vector2(sz, sz)), ch[3])
+			if int(ch[2]) > 1:
+				draw_rect(Rect2(at, Vector2(P, P)), DIRT_HI)
 
 
 ## CORTE DEL SUELO: la red de raíces bajo el invernadero (arena_rootkit_corte.png, a pantalla
