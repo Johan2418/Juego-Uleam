@@ -888,6 +888,9 @@ func _story_victory(rank: String, secs: int) -> void:
 	if boss_kind == "phishing":
 		await _story_victory_phishing(rank, secs)
 		return
+	if boss_kind == "rootkit":
+		await _story_victory_rootkit()
+		return
 	GameState.story_set("sudo_beaten", true)
 	GameState.story_set("tutorial_done", true)
 	Epic.cam_zoom(get_tree(), 1.15, 0.8)
@@ -952,6 +955,31 @@ func _story_victory_phishing(rank: String, secs: int) -> void:
 	])
 	await d.finished
 	load(STORY_INTERIOR).entry = "phishing_win"
+	var layer := CanvasLayer.new()
+	layer.layer = 40
+	add_child(layer)
+	var fade := ColorRect.new()
+	fade.color = Color(0, 0, 0, 0)
+	fade.size = Vector2(1280, 720)
+	fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(fade)
+	var tw := fade.create_tween()
+	tw.tween_property(fade, "color:a", 1.0, 0.8)
+	await tw.finished
+	get_tree().change_scene_to_file(return_scene)
+
+
+## Historia: venciste a ROOTKIT; sin Sudo. Solo guarda rootkit_beaten. La línea del sistema sale una sola
+## vez: si el final (el arrancado) ya la mostró, no se repite. Se vuelve al invernadero.
+func _story_victory_rootkit() -> void:
+	GameState.story_set("rootkit_beaten", true)
+	await get_tree().create_timer(0.8).timeout
+	var shown := boss != null and is_instance_valid(boss) and bool(boss.get("final_line_shown"))
+	if not shown:
+		var line: Variant = boss.get("FINAL_LINE") if boss != null and is_instance_valid(boss) else null
+		var d: Node = Dialogue.say(self, [["SISTEMA", str(line) if line != null else "Integridad del sistema restaurada.", "neutral"]])
+		await d.finished
+	load(STORY_INTERIOR).entry = "rootkit_win"
 	var layer := CanvasLayer.new()
 	layer.layer = 40
 	add_child(layer)

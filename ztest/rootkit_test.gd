@@ -14,9 +14,16 @@ const SaveGuard := preload("res://ztest/save_guard.gd")
 const Epic := preload("res://scripts/combat/epic_fx.gd")
 const SudoHelp := preload("res://scripts/combat/sudo_help.gd")
 const LeakFx := preload("res://scripts/combat/boss_leak_fx.gd")
+const Interior := preload("res://scripts/story/fcvt_interior.gd")
+const INTERIOR_SCENE := "res://scenes/story/fcvt_interior.tscn"
+const ARENA_SCENE := "res://scenes/combat/boss_test.tscn"
+const FINAL_LINE := "Integridad del sistema restaurada."
 var _sudo_seen := ""
 var _watching := false
 var _guard := {}
+var _dlg_on := false
+var _dlg_final := {}            ## id de cada diálogo que mostró FINAL_LINE
+var _dlg_sudo := false
 
 
 func _ready() -> void:
@@ -213,6 +220,7 @@ func _run() -> void:
 	await _reset_checks()
 	await _coop_checks()
 	await _coop_tug_checks()
+	await _story()
 	_finish()
 
 
@@ -878,6 +886,170 @@ func _coop_tug_checks() -> void:
 	await _shot("rootkit_t7_tug_coop")
 	Epic.EpicAuto.v = 0
 	GameState.setup_coop(false)
+
+
+## Mira todos los diálogos abiertos: cuáles muestran la línea final y si habla Sudo.
+func _dlg_watch() -> void:
+	_dlg_on = true
+	_dlg_final.clear()
+	_dlg_sudo = false
+	while _dlg_on:
+		for n in _all_nodes(get_tree().root):
+			var ls: Variant = n.get("lines")
+			if n.has_signal("line_shown") and ls is Array:
+				for l in ls:
+					if l is Array and l.size() >= 2:
+						if str(l[1]) == FINAL_LINE:
+							_dlg_final[n.get_instance_id()] = true
+						if str(l[0]) == "SUDO":
+							_dlg_sudo = true
+		await get_tree().process_frame
+
+
+func _all_nodes(n: Node) -> Array:
+	var out: Array = [n]
+	for c in n.get_children():
+		out.append_array(_all_nodes(c))
+	return out
+
+
+## Historia (Task 8): en el invernadero, acercarse al brote raro empieza el encuentro con ROOTKIT; al ganar se
+## guarda rootkit_beaten (y NO sudo_beaten, leak_beaten ni phishing_beaten), la línea del sistema sale UNA vez,
+## se vuelve al invernadero, no se vuelve a disparar y el brote ofrece la revancha; Esc en la pelea vuelve.
+func _story() -> void:
+	GameState.setup_coop(false)
+	var saved_mode: String = GameState.mode
+	GameState.mode = "story"
+	GameState.story_set("rootkit_beaten", false)
+	GameState.story_set("sudo_beaten", true)
+	GameState.story_set("leak_beaten", true)
+	GameState.story_set("phishing_beaten", true)
+	var cfg: Dictionary = Interior.ROOM_BOSS.get("invernadero", {})
+	var intro: Array = cfg.get("intro", [])
+	_check("historia: ROOM_BOSS[invernadero] = rootkit con brote, radio 110 y vuelta en la fila 18.5",
+		str(cfg.get("kind", "")) == "rootkit" and str(cfg.get("marker", "")) == "sprout"
+		and is_equal_approx(float(cfg.get("trigger_radius", 0.0)), 110.0) and is_equal_approx(float(cfg.get("return_row", 0.0)), 18.5))
+	_check("historia: intro y revancha son líneas del SISTEMA",
+		intro.size() >= 2 and intro.all(func(l: Array) -> bool: return str(l[0]) == "SISTEMA" and str(l[1]).begins_with(">"))
+		and str(cfg.get("rematch", "")).begins_with(">"))
+	Dialogue.auto_choice = -1
+	Interior.room_id = "invernadero"
+	Interior.entry = ""
+	get_tree().change_scene_to_file(INTERIOR_SCENE)
+	await _wait(0.5)
+	var room := await _wait_scene(INTERIOR_SCENE, 10.0)
+	await _wait(0.8)
+	var marker: Node2D = room.get("_stain") if room else null
+	_check("historia: invernadero con el brote raro y las grietas", room != null and marker != null
+		and str(room.call("boss_kind")) == "rootkit" and str(marker.get("style")) == "sprout"
+		and (marker.get("sprout_at") as Vector2).length() > 40.0 and room.get_node_or_null("GrietasBrote") != null)
+	if marker == null:
+		_story_end(saved_mode)
+		return
+	# el brote está sobre un cantero (no en el camino)
+	var at: Vector2 = (marker.global_position + (marker.get("sprout_at") as Vector2)) / 32.0
+	var on_bed := false
+	for o in Interior.Layout.DATA["rooms"]["invernadero"]["objects"]:
+		if str(o[0]).begins_with("cama_") and Rect2(float(o[1]), float(o[2]), float(o[3]), float(o[4])).has_point(at):
+			on_bed = true
+	_check("historia: el brote está dentro del cantero más cercano", on_bed)
+	var pl: Node2D = room.get("players")[0]
+	pl.global_position = marker.global_position + Vector2(0, 96)
+	await _wait(1.6)
+	await _shot("rootkit_t8_room")
+	Dialogue.auto_choice = 0
+	var arena := await _wait_scene(ARENA_SCENE, 25.0)
+	_check("historia: cerca del brote -> arena con ROOTKIT (story)", arena != null and ArenaScript.boss_kind == "rootkit" and ArenaScript.story)
+	if arena == null:
+		_story_end(saved_mode)
+		return
+	var boss: Node = arena.get("boss")
+	_god(arena)
+	await _wait_state(boss, ["idle"], 25.0)
+	# 1) ganó con el final completo: el final ya mostró la línea -> la victoria NO la repite
+	_dlg_watch()
+	boss.set("final_line_shown", true)
+	boss.call("_die")
+	var back := await _wait_scene(INTERIOR_SCENE, 30.0)
+	_dlg_on = false
+	await _wait(1.0)
+	_check("historia: al ganar vuelve al invernadero", back != null and Interior.room_id == "invernadero")
+	_check("historia: guarda rootkit_beaten", bool(GameState.story_get("rootkit_beaten", false)))
+	_check("historia: no toca sudo_beaten, leak_beaten ni phishing_beaten",
+		GameState.story_get("sudo_beaten", null) == true and GameState.story_get("leak_beaten", null) == true
+		and GameState.story_get("phishing_beaten", null) == true)
+	_check("historia: si el final ya la mostró, la línea no se repite", _dlg_final.is_empty())
+	_check("historia: sin líneas de Sudo", not _dlg_sudo)
+	if back == null:
+		_story_end(saved_mode)
+		return
+	# ya vencido: acercarse no vuelve a empezar la pelea; ofrece la revancha
+	var pl2: Node2D = back.get("players")[0]
+	var m2: Node2D = back.get("_stain")
+	_check("historia: vuelve fuera del disparo (fila 18.5)", pl2.global_position.distance_to(m2.global_position) > 110.0)
+	pl2.global_position = m2.global_position + Vector2(0, 96)
+	await _wait(2.0)
+	_check("historia: vencido, el brote no vuelve a disparar la pelea", get_tree().current_scene == back and not bool(back.get("_encounter")))
+	_check("historia: junto al brote se ofrece la revancha", bool(m2.get("near")) and bool(m2.get("beaten")))
+	var ev := InputEventAction.new()
+	ev.action = "interact"
+	ev.pressed = true
+	Input.parse_input_event(ev)
+	_release("interact")
+	var arena2 := await _wait_scene(ARENA_SCENE, 15.0)
+	_check("historia: revancha -> arena con ROOTKIT", arena2 != null and ArenaScript.boss_kind == "rootkit")
+	if arena2 == null:
+		_story_end(saved_mode)
+		return
+	# 2) ganó sin pasar por el final: la victoria muestra la línea (una sola vez)
+	var boss2: Node = arena2.get("boss")
+	_god(arena2)
+	await _wait_state(boss2, ["idle"], 25.0)
+	_dlg_watch()
+	boss2.call("_die")
+	var back2 := await _wait_scene(INTERIOR_SCENE, 30.0)
+	_dlg_on = false
+	_check("historia: sin el final, la victoria muestra la línea del sistema una vez (%d)" % _dlg_final.size(), back2 != null and _dlg_final.size() == 1)
+	if back2 == null:
+		_story_end(saved_mode)
+		return
+	# 3) Esc desde la pelea de la historia vuelve al invernadero
+	await _wait(1.0)
+	var pl3: Node2D = back2.get("players")[0]
+	pl3.global_position = (back2.get("_stain") as Node2D).global_position + Vector2(0, 96)
+	await _wait(2.0)
+	var ev3 := InputEventAction.new()
+	ev3.action = "interact"
+	ev3.pressed = true
+	Input.parse_input_event(ev3)
+	_release("interact")
+	var arena3 := await _wait_scene(ARENA_SCENE, 15.0)
+	var got3 := arena3 != null and ArenaScript.boss_kind == "rootkit"
+	if arena3:
+		await _wait(1.0)
+		var esc := InputEventAction.new()
+		esc.action = "back"
+		esc.pressed = true
+		Input.parse_input_event(esc)
+		_release("back")
+	var back3: Node = null
+	if arena3:
+		back3 = await _wait_scene(INTERIOR_SCENE, 10.0)
+	_check("historia: Esc en la pelea vuelve al invernadero", got3 and back3 != null and Interior.room_id == "invernadero")
+	_story_end(saved_mode)
+
+
+func _release(action: String) -> void:
+	var ev := InputEventAction.new()
+	ev.action = action
+	ev.pressed = false
+	Input.parse_input_event(ev)
+
+
+func _story_end(mode: String) -> void:
+	_dlg_on = false
+	Dialogue.auto_choice = 0
+	GameState.mode = mode
 
 func _finish() -> void:
 	var ok := _res.count(true)

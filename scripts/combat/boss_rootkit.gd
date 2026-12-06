@@ -66,6 +66,8 @@ const GLASS_DMG := 1
 ## Final: el corte del suelo vive lejos de la arena (como el interior de la ballena de PHISHING).
 const SOIL_AT := Vector2(0, 2600)
 const FINAL_LINE := "Integridad del sistema restaurada."
+## El final ya mostró FINAL_LINE (la victoria de la historia no la repite).
+var final_line_shown := false
 const LINE_DMG := 2
 const SEED_DMG := 1
 const AMBUSH_DMG := 2
@@ -1256,6 +1258,7 @@ func _uproot() -> void:
 	if not await _wait(0.8, tok):
 		return
 	# cierre: línea del sistema (con el icono >_ de Fix F)
+	final_line_shown = true
 	var d := Dialogue.say(get_parent(), [["SISTEMA", FINAL_LINE, "neutral"]])
 	get_tree().create_timer(3.0).timeout.connect(func() -> void:
 		if is_instance_valid(d) and d.has_method("_next"):
