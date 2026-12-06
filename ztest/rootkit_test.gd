@@ -212,6 +212,7 @@ func _run() -> void:
 	await _final_checks(arena, boss)
 	await _reset_checks()
 	await _coop_checks()
+	await _coop_tug_checks()
 	_finish()
 
 
@@ -808,6 +809,75 @@ func _coop_checks() -> void:
 	_check("coop: ahora la agarra el P2", hose.get("holder") == p2)
 	GameState.setup_coop(false)
 
+
+
+## Cooperativo en el tira y afloja: la barra no tapa los paneles de P1/P2 ni el ícono de Sudo.
+func _coop_tug_checks() -> void:
+	GameState.setup_coop(true, -1, 0)
+	ArenaScript.boss_kind = "rootkit"
+	ArenaScript.story = false
+	ArenaScript.retry = true
+	get_tree().change_scene_to_file("res://scenes/combat/boss_test.tscn")
+	await _wait(0.5)
+	var arena := await _wait_scene("res://scenes/combat/boss_test.tscn", 10.0)
+	if arena == null:
+		_check("coop tira y afloja: arena carga", false)
+		GameState.setup_coop(false)
+		return
+	var boss: Node = arena.get("boss")
+	await _wait_state(boss, ["idle"], 25.0)
+	_god(arena)
+	await _dirty(arena, boss, 3)
+	boss.call("debug_next_phase")
+	var tt := 0.0
+	while tt < 8.0 and boss.get("soil") == null:
+		await _wait(0.1)
+		tt += 0.1
+	var soil: Node = boss.get("soil")
+	var players: Array = arena.get("players")
+	tt = 0.0
+	while tt < 12.0 and boss.get("tug") == null and soil != null and is_instance_valid(soil):
+		if bool(soil.get("running")):
+			for i in players.size():
+				(players[i] as Node2D).global_position = (soil.call("core_global") as Vector2) + Vector2(-40, 30 * i)
+		await _wait(0.05)
+		tt += 0.05
+	var tug: Node = boss.get("tug")
+	_check("coop: los dos tiran juntos", tug != null and (tug.get("players") as Array).size() == 2)
+	if tug == null:
+		GameState.setup_coop(false)
+		return
+	# fila del HUD: paneles de P1 y P2 desde y = 720 - 118; ícono de Sudo con su aro (radio ~41)
+	var bar: Rect2 = (tug.get("BAR_RECT") as Rect2).grow(10.0)
+	var sudo_top := float(SudoHelp.Hud.PANEL_SPOT.y) - 41.0
+	_check("tira y afloja: la barra no tapa el HUD ni el ícono de Sudo (fondo %.0f)" % bar.end.y,
+		bar.end.y < 720.0 - 118.0 and bar.end.y < sudo_top and bar.end.x < 1000.0 - 120.0)
+	# los dos aros del QTE: separados, sin tapar el panel del P2 y con el botón de cada uno (no "p2_...")
+	var qs: Array = []
+	var qt := 0.0
+	while qt < 4.0 and qs.size() < 2:
+		qs.clear()
+		for q in (tug.get("_qtes") as Dictionary).values():
+			if is_instance_valid(q):
+				qs.append(q)
+		await _wait(0.05)
+		qt += 0.05
+	var qok := qs.size() == 2
+	if qok:
+		var c0: Vector2 = qs[0].get("center")
+		var c1: Vector2 = qs[1].get("center")
+		qok = c0.distance_to(c1) > 200.0 and maxf(c0.y, c1.y) + 120.0 < 720.0 - 118.0
+		for q in qs:
+			qok = qok and not str(q.call("_key", str(q.get("action")))).begins_with("p")
+	_check("coop: un aro de QTE por jugador, separados y con su botón", qok)
+	Epic.EpicAuto.v = 1
+	tt = 0.0
+	while tt < 10.0 and is_instance_valid(tug) and float(tug.get("bar")) < 0.45:
+		await _wait(0.05)
+		tt += 0.05
+	await _shot("rootkit_t7_tug_coop")
+	Epic.EpicAuto.v = 0
+	GameState.setup_coop(false)
 
 func _finish() -> void:
 	var ok := _res.count(true)

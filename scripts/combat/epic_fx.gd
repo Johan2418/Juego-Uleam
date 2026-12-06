@@ -980,6 +980,8 @@ class Qte extends CanvasLayer:
 	var title := "¡AHORA!"
 	var sub := ""
 	var col := Color(1, 0.9, 0.4)
+	var center := Vector2(1000, 520)   ## dónde se dibuja (a la derecha: que no tape al personaje ni al boss)
+	var key_label := ""                ## texto del botón; "" = el de la acción (GameState.btn)
 	var dur := 1.2            ## timing: tiempo que tarda el aro en cerrarse
 	var win_from := 0.62      ## timing: ventana buena (fracción de dur)
 	var win_to := 0.88
@@ -1115,6 +1117,8 @@ class Qte extends CanvasLayer:
 		done.emit(ok)
 
 	func _key(a: String) -> String:
+		if key_label != "" and a == action:
+			return key_label
 		return GameState.btn(a) if GameState else a
 
 	func _button(c: Vector2, label: String, colr: Color, scale_: float = 1.0) -> void:
@@ -1126,7 +1130,7 @@ class Qte extends CanvasLayer:
 
 	func _paint() -> void:
 		var f := ThemeDB.fallback_font
-		var c := Vector2(1000, 520)   # a la derecha: que no tape al personaje ni al boss
+		var c := center
 		var rc := col
 		if result == 1:
 			rc = Color(0.5, 1.0, 0.6)

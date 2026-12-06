@@ -2190,9 +2190,15 @@ class TugOfWar extends Node2D:
 
 	func _spawn(p: Node, id: int) -> void:
 		var act := str(p.call("act", "action_primary")) if p.has_method("act") else "action_primary"
-		var tag := "" if players.size() < 2 else " P%d" % (players.find(p) + 1)
-		var q := Epic.qte(boss.get_parent(), "timing", act, "¡ARRÁNCALO!" + tag,
-			{"dur": 0.85, "win_from": 0.55, "win_to": 0.9, "col": Color(0.5, 1.0, 0.6), "sub": "Tira cuando el aro llegue al verde"})
+		var slot := players.find(p) + 1
+		var tag := "" if players.size() < 2 else " P%d" % slot
+		var opts := {"dur": 0.85, "win_from": 0.55, "win_to": 0.9, "col": Color(0.5, 1.0, 0.6), "sub": "Tira cuando el aro llegue al verde"}
+		if players.size() > 1:
+			# cooperativo: un aro por jugador, uno arriba del otro (el de abajo no llega al panel del P2) y
+			# cada uno con SU botón
+			opts["center"] = COOP_QTE[clampi(slot - 1, 0, 1)]
+			opts["key_label"] = GameState.btn_for(slot, "action_primary") if GameState else act
+		var q := Epic.qte(boss.get_parent(), "timing", act, "¡ARRÁNCALO!" + tag, opts)
 		_qtes[id] = q
 		q.done.connect(func(ok: bool) -> void: _on_beat(p, id, ok))
 
@@ -2282,10 +2288,15 @@ class TugOfWar extends Node2D:
 			draw_texture(core, Vector2(-core.get_width() * 0.5, -core.get_height()))
 			draw_set_transform(Vector2.ZERO)
 
-	## Barra grande abajo: quién va ganando.
+	## Barra grande abajo: quién va ganando. Va por ENCIMA de la fila del HUD (paneles de P1/P2 desde
+	## y 602, ícono de Sudo desde ~613) y a la izquierda del aro del QTE (centro 1000,520, radio 120).
+	const BAR_RECT := Rect2(130, 531, 700, 46)
+	## Centros de los aros del QTE en cooperativo (P1, P2): radio máximo 120, el de abajo termina en y 575.
+	const COOP_QTE := [Vector2(1010, 228), Vector2(1010, 455)]
+
 	func _paint() -> void:
 		var c := _ctl
-		var r := Rect2(190, 618, 900, 46)
+		var r := BAR_RECT
 		var f := ThemeDB.fallback_font
 		c.draw_rect(r.grow(6.0), Color(0.02, 0.03, 0.02, 0.85))
 		c.draw_rect(Rect2(r.position, Vector2(r.size.x * 0.5, r.size.y)), Color(0.35, 0.08, 0.1, 0.9))
@@ -2307,8 +2318,9 @@ class TugOfWar extends Node2D:
 		c.draw_string(f, Vector2(r.end.x - 10 - f.get_string_size(you, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x, r.position.y + 31), you, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(0.7, 1.0, 0.7))
 		var ttl := "¡ARRÁNCALO DE RAÍZ!"
 		var tw := f.get_string_size(ttl, HORIZONTAL_ALIGNMENT_LEFT, -1, 28).x
-		c.draw_string_outline(f, Vector2(640 - tw * 0.5, r.position.y - 16), ttl, HORIZONTAL_ALIGNMENT_LEFT, -1, 28, 6, Color(0, 0, 0))
-		c.draw_string(f, Vector2(640 - tw * 0.5, r.position.y - 16), ttl, HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(0.85, 1.0, 0.7))
+		var cx := r.get_center().x
+		c.draw_string_outline(f, Vector2(cx - tw * 0.5, r.position.y - 16), ttl, HORIZONTAL_ALIGNMENT_LEFT, -1, 28, 6, Color(0, 0, 0))
+		c.draw_string(f, Vector2(cx - tw * 0.5, r.position.y - 16), ttl, HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(0.85, 1.0, 0.7))
 
 
 ## La planta entera sale del suelo (uprooted_0 en grande, con todas las raíces colgando),
