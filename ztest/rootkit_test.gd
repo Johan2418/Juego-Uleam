@@ -11,6 +11,11 @@ var _frame := 0
 var _cap := 0
 var _res: Array = []
 const SaveGuard := preload("res://ztest/save_guard.gd")
+const Epic := preload("res://scripts/combat/epic_fx.gd")
+const SudoHelp := preload("res://scripts/combat/sudo_help.gd")
+const LeakFx := preload("res://scripts/combat/boss_leak_fx.gd")
+var _sudo_seen := ""
+var _watching := false
 var _guard := {}
 
 
@@ -204,17 +209,133 @@ func _run() -> void:
 	boss.set("_cd", 99.0)
 	_check("fase 3 dibuja la forma ROOT a ~2x", str(boss.get("body").call("_sprite_name")).begins_with("root_") and float(boss.get("body").call("draw_scale")) > 1.1)
 	await _root_checks(arena, boss)
-	# --- muerte: emite defeated (sin la pantalla de victoria, que guardaría la partida)
-	var won := [false]
-	arena.call("_lock_player", true)
-	boss.disconnect("defeated", Callable(arena, "_on_victory"))
-	boss.connect("defeated", func() -> void: won[0] = true)
-	boss.set("state", "idle")
-	boss.call("take_hit", (int(boss.get("hp")) + 5) * 4, boss.global_position)
-	_check("vida a 0 -> defeated", won[0] and str(boss.get("state")) == "dead" and int(boss.get("hp")) == 0)
+	await _final_checks(arena, boss)
 	await _reset_checks()
 	await _coop_checks()
 	_finish()
+
+
+## Vigila que nunca aparezca Sudo (ni Astra) durante el final.
+func _sudo_watch() -> void:
+	_watching = true
+	while _watching and is_inside_tree():
+		for n in get_tree().root.find_children("*", "", true, false):
+			if n is LeakFx.SudoAlly or n is LeakFx.Astro or n is LeakFx.AstraOrb:
+				_sudo_seen = str(n.get_script())
+		await _wait(0.1)
+
+
+## Task 7: el final propio (arrancar de raíz, sin Sudo).
+func _final_checks(arena: Node, boss: Node) -> void:
+	var won := [false]
+	boss.disconnect("defeated", Callable(arena, "_on_victory"))
+	boss.connect("defeated", func() -> void: won[0] = true)
+	var p: Node2D = arena.get("player")
+	await _wait_state(boss, ["idle"], 6.0)
+	boss.set("_cd", 99.0)
+	_sudo_watch()
+	# golpe letal en la fase 3 -> 1 PV y final
+	boss.call("take_hit", (int(boss.get("hp")) + 5) * 4, boss.global_position)
+	_check("golpe letal en la fase 3 -> hp 1 y state final", int(boss.get("hp")) == 1 and str(boss.get("state")) == "final")
+	await _wait(1.25)
+	await _shot("rootkit_t7_dive")
+	var tt := 0.0
+	while tt < 6.0 and boss.get("soil") == null:
+		await _wait(0.1)
+		tt += 0.1
+	var soil: Node = boss.get("soil")
+	_check("la cámara baja al corte del suelo (SoilSection)", soil != null)
+	if soil == null:
+		_watching = false
+		return
+	var cam := p.get_node_or_null("Camera2D") as Camera2D
+	_check("cámara con los límites del corte", cam != null and cam.limit_bottom > 2000)
+	# la ayuda de Sudo está bloqueada en el final
+	var help: Node = arena.get("_help")
+	if help == null:
+		help = SudoHelp.attach(arena)
+	help.set("charge", 1.0)
+	help.call("call_sudo", "terra")
+	_check("final: la ayuda de Sudo está bloqueada", not bool(help.get("busy")))
+	# persecución: la savia y las raíces dañan pero nunca de 1 PV
+	await _wait(0.7)
+	soil.set("running", false)  # la persecución espera mientras se prueba la savia
+	p.set("invulnerable", false)
+	p.set("hp", 1)
+	var min_hp := 99
+	tt = 0.0
+	var saps: Array = soil.get("_saps")
+	while tt < 2.5:
+		p.global_position = soil.global_position + (saps[0] as Vector2) - Vector2(0, 12)
+		p.set("_iframes_left", 0.0)
+		min_hp = mini(min_hp, int(p.get("hp")))
+		await _wait(0.05)
+		tt += 0.05
+	_check("persecución: en la savia la vida nunca baja de 1 (min %d)" % min_hp, min_hp == 1)
+	p.set("hp", int(p.get("max_hp")) if p.get("max_hp") != null else 10)
+	_god(arena)
+	soil.call("reset_chase")
+	soil.set("running", true)
+	# si se escapa (nadie cerca), la persecución vuelve a empezar
+	var r0 := int(boss.get("chase_restarts"))
+	tt = 0.0
+	while tt < 25.0 and int(boss.get("chase_restarts")) == r0:
+		p.global_position = soil.call("entrance")
+		await _wait(0.1)
+		tt += 0.1
+	_check("el núcleo se escapa -> restart_chase()", int(boss.get("chase_restarts")) > r0 and not bool(soil.get("done")))
+	# foto de la persecución: el jugador detrás del núcleo
+	await _wait(1.2)
+	p.global_position = (soil.call("core_global") as Vector2) + Vector2(-150, 60)
+	await _wait(0.25)
+	await _shot("rootkit_t7_chase")
+	# lo alcanza -> tira y afloja
+	tt = 0.0
+	while tt < 10.0 and boss.get("tug") == null:
+		if is_instance_valid(soil) and bool(soil.get("running")):
+			p.global_position = (soil.call("core_global") as Vector2) + Vector2(-40, 0)
+		await _wait(0.05)
+		tt += 0.05
+	var tug: Node = boss.get("tug")
+	_check("alcanzar al núcleo -> tira y afloja", tug != null)
+	if tug == null:
+		_watching = false
+		return
+	# pierde: la barra llega a -1, lo arrastra y vuelve a 0 (sin bajar de 1 PV)
+	Epic.EpicAuto.v = -1
+	p.set("invulnerable", false)
+	min_hp = 99
+	tt = 0.0
+	while tt < 20.0 and int(tug.get("resets")) == 0:
+		min_hp = mini(min_hp, int(p.get("hp")))
+		await _wait(0.1)
+		tt += 0.1
+	await _wait(1.4)
+	min_hp = mini(min_hp, int(p.get("hp")))
+	_check("tira y afloja perdido: la barra vuelve a 0 (%.2f) y vida >= 1" % float(tug.get("bar")), int(tug.get("resets")) >= 1 and absf(float(tug.get("bar"))) < 0.2 and min_hp >= 1)
+	_god(arena)
+	# gana: la barra sube a +1, sale la planta entera y se seca
+	Epic.EpicAuto.v = 1
+	var shot_tug := false
+	var shot_up := false
+	tt = 0.0
+	while tt < 40.0 and not won[0]:
+		if not shot_tug and is_instance_valid(tug) and float(tug.get("bar")) > 0.45:
+			shot_tug = true
+			await _shot("rootkit_t7_tug")
+		var ups := get_tree().get_nodes_in_group("rootkit_uprooted")
+		if not shot_up and ups.size() > 0 and float(ups[0].get("rise")) >= 0.98 and str(ups[0].get("pose")) == "uprooted_0":
+			shot_up = true
+			await _wait(0.3)
+			await _shot("rootkit_t7_uproot")
+		await _wait(0.05)
+		tt += 0.05
+	Epic.EpicAuto.v = 0
+	_check("ganar el tira y afloja -> sale la planta, defeated y final_victory", won[0] and bool(boss.get("final_victory")) and shot_up)
+	_check("cámara de vuelta en el invernadero", cam != null and cam.limit_bottom < 1500)
+	_watching = false
+	await _wait(0.2)
+	_check("sin Sudo ni Astra en todo el final (%s)" % (_sudo_seen if _sudo_seen != "" else "ok"), _sudo_seen == "")
 
 
 ## Task 6: ROOT toma el invernadero (fondo caos, drenaje, escudo del núcleo, raíces y lluvia de vidrio).
@@ -358,7 +479,16 @@ func _reset_checks() -> void:
 	var boss2: Node = arena2.get("boss")
 	_god(arena2)
 	await _wait_state(boss2, ["idle"], 25.0)
-	await _dirty(arena2, boss2, 2)
+	await _dirty(arena2, boss2, 3)
+	# Esc en plena persecución del final
+	boss2.set("_cd", 99.0)
+	await _wait_state(boss2, ["idle"], 6.0)
+	boss2.call("debug_next_phase")
+	var t3 := 0.0
+	while t3 < 6.0 and boss2.get("soil") == null:
+		await _wait(0.1)
+		t3 += 0.1
+	_check("Esc: en plena persecución del final", str(boss2.get("state")) == "final" and boss2.get("soil") != null)
 	var ev := InputEventAction.new()
 	ev.action = "back"
 	ev.pressed = true
@@ -417,6 +547,8 @@ func _fresh(tag: String, arena: Node) -> void:
 	_check("%s: tanque lleno y manguera en el tanque" % tag, is_equal_approx(float(boss.get("tank").get("water")), 1.0) and boss.get("hose").get("holder") == null)
 	var bd: Node = arena.get("_backdrop")
 	_check("%s: fondo normal (fase 1)" % tag, int(boss.get("phase")) == 1 and not bool(boss.get("caos")) and (bd == null or float(bd.get("_mix")) == 0.0))
+	var cam := p.get_node_or_null("Camera2D") as Camera2D
+	_check("%s: cámara y tiempo normales" % tag, (cam == null or cam.limit_bottom < 1500) and is_equal_approx(Engine.time_scale, 1.0))
 	_check("%s: especial de la clase y velocidad normal" % tag, not (p.get("class_controller").get("special_override") as Callable).is_valid() and is_equal_approx(float(p.get("spore_mult")), 1.0))
 
 

@@ -21,6 +21,7 @@ const BossFx := preload("res://scripts/combat/boss_fx.gd")
 const Fx := preload("res://scripts/combat/boss_rootkit_fx.gd")
 const Dialogue := preload("res://scripts/story/dialogue.gd")
 const Barrage := preload("res://scripts/combat/boss_barrage.gd")
+const Epic := preload("res://scripts/combat/epic_fx.gd")
 
 signal hp_changed(hp: int, max_hp: int)
 signal phase_changed(phase: int, title: String)
@@ -62,6 +63,9 @@ const SHIELD_AT := 3
 const DRAIN_TIME := 3.0
 const DRAIN_HEAL := 2
 const GLASS_DMG := 1
+## Final: el corte del suelo vive lejos de la arena (como el interior de la ballena de PHISHING).
+const SOIL_AT := Vector2(0, 2600)
+const FINAL_LINE := "Integridad del sistema restaurada."
 const LINE_DMG := 2
 const SEED_DMG := 1
 const AMBUSH_DMG := 2
@@ -113,7 +117,13 @@ var _glow_cd := 0.0
 var _infect_t := 99.0
 var _atk_count := 0           ## fase 3: el núcleo sale después de cada segundo ataque
 var _bounce_cd := 0.0
-var caos := false             ## fase 3: el fondo destrozado (canteros, tanque y manguera lo siguen)         ## fase 2+: s hasta el próximo intento de infectar un cantero
+var caos := false
+var soil: Fx.SoilSection = null   ## final: el corte del suelo (persecución)
+var tug: Fx.TugOfWar = null        ## final: el tira y afloja
+var chase_restarts := 0
+var _cams: Array = []
+var _actors: Array = []
+var _finale_nodes: Array = []             ## fase 3: el fondo destrozado (canteros, tanque y manguera lo siguen)         ## fase 2+: s hasta el próximo intento de infectar un cantero
 
 
 func _ready() -> void:
@@ -587,6 +597,8 @@ func _spores_tick() -> void:
 				if is_instance_valid(b) and b.in_spores(f):
 					slow = true
 					break
+		elif state == "final" and is_instance_valid(soil):
+			slow = soil.in_sap((v as Node2D).global_position + Vector2(0, 12))
 		if "spore_mult" in v:
 			v.spore_mult = Fx.Bed.SPORE_MULT if slow else 1.0
 
@@ -601,6 +613,10 @@ func _clear_spores() -> void:
 
 
 func _exit_tree() -> void:
+	# Esc o reintento en pleno final: tiempo, cámaras y control vuelven a la normalidad
+	Engine.time_scale = 1.0
+	_restore_cams()
+	Epic.release(_actors)
 	_clear_spores()
 
 
@@ -875,6 +891,8 @@ func _clamp_floor(p: Vector2) -> Vector2:
 # --- Daño y fases -------------------------------------------------------------------
 
 func take_hit(amount: int, from: Vector2) -> void:
+	if state == "final" or final_victory:
+		return
 	if state in ["intro", "transition", "dead", "paused", "final", "burrowed"] and not (is_instance_valid(core) and core.exposed):
 		GameFeel.flash(body, 0.06, Color(0.7, 0.9, 0.6))
 		return
@@ -898,6 +916,10 @@ func take_hit(amount: int, from: Vector2) -> void:
 	get_parent().add_child(num)
 	num.global_position = _core() + toward * 50.0 + Vector2(0, -40)
 	if hp <= 0:
+		# en la fase 3 el golpe letal no lo mata: empieza el final (arrancarlo de raíz)
+		if phase >= 3:
+			_start_final()
+			return
 		_die()
 		return
 	if _check_phase():
@@ -1047,6 +1069,10 @@ func pause_ai() -> void:
 	if is_instance_valid(hose):
 		hose.drop()
 	_clear_spores()
+	if is_instance_valid(tug):
+		tug.stop()
+	if is_instance_valid(soil):
+		soil.running = false
 	if state != "dead":
 		state = "paused"
 
@@ -1068,3 +1094,229 @@ func _die() -> void:
 	_clear_spores()
 	_clear_world()
 	defeated.emit()
+
+
+# --- FINAL: ARRANCAR DE RAÍZ (sin Sudo) ------------------------------------------------
+
+## Golpe letal en la fase 3: queda con 1 PV y empieza el final propio.
+func _start_final() -> void:
+	_interrupt()
+	var tok := _tok
+	state = "final"
+	hp = 1
+	hp_changed.emit(hp, MAX_HP)
+	_infect_t = 99.0
+	_clear_world()
+	if is_instance_valid(hose):
+		hose.drop()
+	_boss_hud_visible(false)
+	_music("final1")
+	# 1) se hunde entero y el piso tiembla
+	global_position = beds[core_bed].spot(0.5)
+	body.visible = true
+	body.mood = 0
+	_pose_sink()
+	_say("¡NO ME VAN A ARRANCAR!", Color(1, 0.4, 0.35), 1.2)
+	_shake(8.0, 1.6)
+	if not await _wait(0.45, tok):
+		return
+	_set_buried(true)
+	# 2) el piso se abre alrededor de su cantero y la cámara se zambulle en el pozo
+	var crack := Fx.SoilCrack.new()
+	crack.rect = beds[core_bed].rect
+	get_parent().add_child(crack)
+	_finale_nodes.append(crack)
+	Epic.cam_focus(get_tree(), (beds[core_bed].rect as Rect2).get_center())
+	Epic.cam_zoom(get_tree(), 1.55, 1.1)
+	if not await _wait(1.15, tok):
+		return
+	Epic.speed_lines(get_parent(), 0.5, Color(0.6, 1.0, 1.0, 0.5))
+	Epic.flash(get_parent(), Color(0.04, 0.02, 0.02), 0.95, 0.35)
+	if not await _wait(0.2, tok):
+		return
+	# 3) el corte del suelo: la persecución
+	soil = Fx.SoilSection.new()
+	soil.boss = self
+	soil.position = SOIL_AT
+	get_parent().add_child(soil)
+	_finale_nodes.append(soil)
+	if is_instance_valid(crack):
+		crack.queue_free()
+	Epic.cam_reset(get_tree(), 0.0)
+	_place_in_soil()
+	soil.escaped.connect(restart_chase)
+	soil.caught.connect(_on_caught)
+	Epic.word(get_parent(), soil.core_global() + Vector2(0, -150), "¡ATRÁPALO!", Color(0.6, 1.0, 1.0), 34, 1.0)
+	if not await _wait(0.6, tok):
+		return
+	soil.start()
+
+
+## Todos los jugadores (también en cooperativo) caen en la boca del túnel; la cámara se queda en el corte.
+func _place_in_soil() -> void:
+	var i := 0
+	for p in get_tree().get_nodes_in_group("player"):
+		if not is_instance_valid(p):
+			continue
+		var pl := p as Node2D
+		pl.global_position = soil.entrance() + Vector2(i * 56.0, (i % 2) * 30.0)
+		pl.set("velocity", Vector2.ZERO)
+		_cam_to(pl, soil.view_rect())
+		i += 1
+
+
+## El núcleo llegó a la raíz principal sin nadie cerca: la persecución vuelve a empezar.
+func restart_chase() -> void:
+	chase_restarts += 1
+	if not is_instance_valid(soil):
+		return
+	Epic.word(get_parent(), soil.root_point() + Vector2(0, -120), "¡SE ESCAPÓ!", Color(1, 0.45, 0.4), 32, 0.9)
+	Epic.flash(get_parent(), Color(0.04, 0.02, 0.02), 0.6, 0.25)
+	soil.reset_chase()
+	for p in get_tree().get_nodes_in_group("player"):
+		if is_instance_valid(p):
+			(p as Node2D).global_position = soil.entrance() + Vector2(randf_range(-20, 40), 0)
+	soil.running = true
+
+
+## Lo alcanzaron: se aferra a la raíz principal y empieza el tira y afloja.
+func _on_caught() -> void:
+	var tok := _tok
+	if not is_instance_valid(soil):
+		return
+	_music("final2")
+	_shake(6.0, 0.4)
+	_actors = Epic.grab(get_tree())
+	var rp := soil.root_point()
+	Epic.word(get_parent(), rp + Vector2(0, -130), "¡AGÁRRALO!", Color(0.6, 1.0, 0.7), 32, 0.9)
+	var dests: Array = []
+	for i in _actors.size():
+		dests.append(rp + Vector2(-190.0 - i * 64.0, 86.0 + i * 34.0))
+	await Epic.run_group(_actors, dests, 520.0)
+	if tok != _tok or not is_instance_valid(soil):
+		return
+	for a in _actors:
+		if is_instance_valid(a):
+			Epic.face(a, Vector2.RIGHT)
+	tug = Fx.TugOfWar.new()
+	tug.boss = self
+	tug.players = _actors
+	soil.add_child(tug)
+	tug.global_position = rp
+	tug.won.connect(_uproot)
+	tug.start()
+
+
+## Lo arrancaron: la cámara sube de golpe, el piso revienta y sale la planta entera, gigante.
+func _uproot() -> void:
+	var tok := _tok
+	_shake(12.0, 0.6)
+	Epic.whiteout(get_parent(), Color.WHITE, 0.8, 0.15)
+	if not await _wait(0.3, tok):
+		return
+	Epic.speed_lines(get_parent(), 0.5, Color(1, 1, 1, 0.6))
+	_restore_cams()
+	var spot := Vector2((beds[core_bed].rect as Rect2).get_center().x, arena_rect.get_center().y + 210.0)
+	spot.x = clampf(spot.x, arena_rect.position.x + 220.0, arena_rect.end.x - 220.0)
+	for i in _actors.size():
+		var a: Node2D = _actors[i]
+		if is_instance_valid(a):
+			a.global_position = spot + Vector2(-260.0 + (i % 2) * 520.0, 90.0)
+			Epic.face(a, (spot - a.global_position).normalized())
+	if is_instance_valid(tug):
+		tug.stop()
+	if is_instance_valid(soil):
+		soil.queue_free()
+	soil = null
+	tug = null
+	var up := Fx.Uprooted.new()
+	get_parent().add_child(up)
+	up.global_position = spot
+	_finale_nodes.append(up)
+	var gb := Fx.GravelBurst.new()
+	get_parent().add_child(gb)
+	gb.global_position = spot
+	Epic.burst(get_parent(), spot, Color(0.4, 0.26, 0.12), 30, 520.0)
+	Epic.cam_focus(get_tree(), spot + Vector2(0, -240))
+	Epic.cam_zoom(get_tree(), 0.85, 0.3)
+	_shake(14.0, 0.9)
+	var tw := create_tween()
+	tw.tween_property(up, "rise", 1.0, 0.6).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_tweens.append(tw)
+	if not await _wait(0.6 + 1.0, tok):
+		return
+	# se seca y se deshace en hojas
+	up.pose = "wither_0"
+	Epic.flash(get_parent(), Color(0.8, 1.0, 0.7), 0.25, 0.3)
+	if not await _wait(0.6, tok):
+		return
+	up.pose = "wither_1"
+	up.leaves = true
+	Epic.burst(get_parent(), spot + Vector2(0, -200), Color(0.4, 0.7, 0.25), 36, 420.0)
+	if not await _wait(0.8, tok):
+		return
+	# cierre: línea del sistema (con el icono >_ de Fix F)
+	var d := Dialogue.say(get_parent(), [["SISTEMA", FINAL_LINE, "neutral"]])
+	get_tree().create_timer(3.0).timeout.connect(func() -> void:
+		if is_instance_valid(d) and d.has_method("_next"):
+			d.call("_next"))
+	var w := 0.0
+	while w < 3.6 and is_instance_valid(d) and d.is_inside_tree():
+		if not await _wait(0.1, tok):
+			return
+		w += 0.1
+	final_victory = true
+	var a2 := get_parent()
+	if a2 and a2.has_method("music_final"):
+		a2.call("music_final", "win")
+	Epic.cam_reset(get_tree(), 0.5)
+	Epic.release(_actors)
+	_die()
+
+
+## Daño del final: nunca mata (deja al menos 1 PV).
+func final_hurt(p: Node, amount: int, from: Vector2) -> void:
+	if not is_instance_valid(p):
+		return
+	var d := mini(amount, int(p.get("hp")) - 1)
+	if d <= 0:
+		return
+	p.set("_iframes_left", 0.0)
+	p.call("take_hit", d, from, true)
+
+
+func _cam_to(p: Node2D, v: Rect2) -> void:
+	var cam := p.get_node_or_null("Camera2D") as Camera2D
+	if cam == null:
+		return
+	_cams.append({"cam": cam, "l": cam.limit_left, "t": cam.limit_top, "r": cam.limit_right, "b": cam.limit_bottom})
+	cam.limit_left = int(v.position.x)
+	cam.limit_top = int(v.position.y)
+	cam.limit_right = int(v.end.x)
+	cam.limit_bottom = int(v.end.y)
+	cam.reset_smoothing()
+
+
+func _restore_cams() -> void:
+	for c in _cams:
+		var cam: Variant = c.get("cam")
+		if cam is Camera2D and is_instance_valid(cam):
+			(cam as Camera2D).limit_left = int(c["l"])
+			(cam as Camera2D).limit_top = int(c["t"])
+			(cam as Camera2D).limit_right = int(c["r"])
+			(cam as Camera2D).limit_bottom = int(c["b"])
+			(cam as Camera2D).reset_smoothing()
+	_cams.clear()
+
+
+func _music(part: String) -> void:
+	var a := get_parent()
+	if a and a.has_method("music_cue"):
+		a.call("music_cue", part)
+
+
+func _boss_hud_visible(on: bool) -> void:
+	var a := get_parent()
+	var h: Variant = a.get("_boss_hud") if a else null
+	if h is Control and is_instance_valid(h):
+		(h as Control).visible = on

@@ -1687,3 +1687,560 @@ class GravelBurst extends Node2D:
 			draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.0, 0.4))
 			draw_arc(Vector2.ZERO, 40.0 + t * 600.0, 0.0, TAU, 32, Color(0.9, 0.85, 0.7, 1.0 - t * 4.0), 6.0)
 			draw_set_transform(Vector2.ZERO)
+
+
+
+# ====================================================================================
+# FINAL: ARRANCAR DE RAÍZ (sin Sudo)
+# ====================================================================================
+
+const Epic := preload("res://scripts/combat/epic_fx.gd")
+const CORTE_PNG := "res://assets/sprites/arenas/arena_rootkit_corte.png"
+
+
+## El piso se abre alrededor del cantero del núcleo: grietas que corren y un pozo oscuro.
+class SoilCrack extends Node2D:
+	var rect: Rect2              ## cantero (global)
+	var t := 0.0
+	var dur := 1.1
+	var _cracks: Array = []      ## [ángulo, largo, semilla]
+
+	func _ready() -> void:
+		z_as_relative = false
+		z_index = -3
+		for i in 16:
+			_cracks.append([i * TAU / 16.0 + randf_range(-0.15, 0.15), randf_range(170.0, 330.0), randf() * 10.0])
+
+	func _process(delta: float) -> void:
+		t += delta
+		queue_redraw()
+
+	func _draw() -> void:
+		var k := clampf(t / dur, 0.0, 1.0)
+		var c := rect.get_center()
+		for cr in _cracks:
+			var pts := PackedVector2Array()
+			var n := 7
+			for i in n + 1:
+				var u := float(i) / n * k
+				var d := Vector2.from_angle(float(cr[0])) * float(cr[1]) * u
+				d.y *= 0.5
+				d += Vector2.from_angle(float(cr[0]) + PI * 0.5) * sin(u * 14.0 + float(cr[2])) * 9.0 * u
+				pts.append(c + d)
+			draw_polyline(pts, Color(0.06, 0.03, 0.02), 7.0)
+			draw_polyline(pts, Color(0.45, 0.95, 1.0, 0.7 * k), 2.0)
+		# el pozo se abre (con luz cian de las raíces desde abajo)
+		var r := rect.size.x * 0.5 * k * k
+		draw_set_transform(c, 0.0, Vector2(1.0, 0.42))
+		draw_circle(Vector2.ZERO, r + 14.0, Color(0.32, 0.2, 0.1, k))
+		draw_circle(Vector2.ZERO, r, Color(0.03, 0.02, 0.02))
+		draw_circle(Vector2.ZERO, r * 0.45, Color(0.25, 0.8, 0.85, 0.25 * k))
+		draw_set_transform(Vector2.ZERO)
+		# terrones que saltan del borde
+		for i in 10:
+			var a := i * TAU / 10.0 + t
+			var ph := fmod(t * 1.7 + i * 0.13, 1.0)
+			var at := c + Vector2(cos(a) * (r + 20.0), sin(a) * (r + 20.0) * 0.42) + Vector2(0, -60.0 * ph * (1.0 - ph) * 4.0)
+			draw_rect(Rect2(at - Vector2(4, 4), Vector2(8, 8)), Color(0.36, 0.23, 0.12, k))
+
+
+## CORTE DEL SUELO: la red de raíces bajo el invernadero (arena_rootkit_corte.png, a pantalla
+## completa y lejos de la arena, como WhaleInterior). Persecución cenital: el núcleo corre por los
+## túneles brillantes hacia la raíz principal; raíces que se cierran a ritmo y charcos de savia.
+class SoilSection extends Node2D:
+	signal escaped
+	signal caught
+	const VIEW := Vector2(1672, 941)
+	## Camino del núcleo (px de la imagen): de la boca del túnel a la raíz principal.
+	const PATH_PX := [Vector2(610, 770), Vector2(470, 650), Vector2(380, 530), Vector2(560, 450),
+		Vector2(700, 510), Vector2(836, 470), Vector2(836, 340)]
+	const FLOOR_PX := Rect2(90, 250, 1490, 580)
+	const SPEED := 205.0
+	const LOOK_EVERY := 2.4
+	const LOOK_TIME := 0.5
+	const CATCH_R := 240.0
+	const TACKLE_R := 70.0
+	const GATE_PERIOD := 1.6
+	const GATE_SHUT := 0.6
+	const GATE_R := 62.0
+	const SAP_R := Vector2(46, 22)
+	var boss: Node2D
+	var core_pos := Vector2.ZERO        ## local
+	var running := false
+	var done := false
+	var face := -1.0
+	var look := 0.0
+	var t := 0.0
+	var _seg := 1
+	var _look_t := LOOK_EVERY
+	var _sap_t := 2.0
+	var _bg: Texture2D
+	var _gates: Array = []              ## [pos local, desfase, cerrada antes]
+	var _saps: Array = []               ## pos local
+	var _base_saps := 0
+	var _cd := {}
+
+	func _ready() -> void:
+		z_index = -9
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		_bg = load(CORTE_PNG) if ResourceLoader.exists(CORTE_PNG) else null
+		# paredes del pozo (no se sale del corte)
+		var r := floor_rect()
+		var walls := StaticBody2D.new()
+		walls.collision_layer = 1
+		walls.collision_mask = 0
+		for w in [Rect2(r.position.x - 40, r.position.y - 40, r.size.x + 80, 40), Rect2(r.position.x - 40, r.end.y, r.size.x + 80, 40),
+				Rect2(r.position.x - 40, r.position.y, 40, r.size.y), Rect2(r.end.x, r.position.y, 40, r.size.y)]:
+			var cs := CollisionShape2D.new()
+			var sh := RectangleShape2D.new()
+			sh.size = w.size
+			cs.shape = sh
+			cs.position = w.get_center() - global_position
+			walls.add_child(cs)
+		add_child(walls)
+		# raíces que se cierran a ritmo (entre los tramos del camino) y charcos de savia
+		for i in [1, 3, 4]:
+			var a := _px(PATH_PX[i])
+			var b := _px(PATH_PX[i + 1])
+			_gates.append([a.lerp(b, 0.5), i * 0.37, false])
+		for i in [0, 2, 4]:
+			var a := _px(PATH_PX[i])
+			var b := _px(PATH_PX[i + 1])
+			_saps.append(a.lerp(b, 0.3) + Vector2(18, 10))
+		_base_saps = _saps.size()
+		reset_chase()
+
+	static func _px(p: Vector2) -> Vector2:
+		return p - VIEW * 0.5
+
+	## Rectángulo de cámara (global).
+	func view_rect() -> Rect2:
+		return Rect2(global_position - VIEW * 0.5, VIEW)
+
+	func floor_rect() -> Rect2:
+		return Rect2(global_position + _px(FLOOR_PX.position), FLOOR_PX.size)
+
+	## Boca del túnel (global): donde caen los jugadores.
+	func entrance() -> Vector2:
+		return global_position + _px(PATH_PX[0]) + Vector2(-40, 40)
+
+	## La raíz principal (global): donde se agarra el núcleo.
+	func root_point() -> Vector2:
+		return global_position + _px(PATH_PX[PATH_PX.size() - 1])
+
+	func core_global() -> Vector2:
+		return global_position + core_pos
+
+	## Vuelve a empezar desde la boca del túnel.
+	func reset_chase() -> void:
+		core_pos = _px(PATH_PX[0]) + Vector2(60, -60)
+		_seg = 1
+		look = 0.0
+		_look_t = LOOK_EVERY
+		_sap_t = 2.0
+		_saps.resize(_base_saps)
+		done = false
+
+	func start() -> void:
+		running = true
+
+	func _gate_shut(g: Array) -> bool:
+		return fmod(t + float(g[1]), GATE_PERIOD) > GATE_PERIOD - GATE_SHUT
+
+	func _gate_warn(g: Array) -> float:
+		var ph := fmod(t + float(g[1]), GATE_PERIOD)
+		var start := GATE_PERIOD - GATE_SHUT
+		return clampf(1.0 - (start - ph) / 0.4, 0.0, 1.0) if ph < start else 0.0
+
+	## ¿Los pies `p` (global) están en un charco de savia?
+	func in_sap(p: Vector2) -> bool:
+		var l := p - global_position
+		for s in _saps:
+			var d: Vector2 = l - s
+			if (d.x * d.x) / (SAP_R.x * SAP_R.x) + (d.y * d.y) / (SAP_R.y * SAP_R.y) <= 1.0:
+				return true
+		return false
+
+	func _players() -> Array:
+		return CoopBoss.targets(get_tree()) if is_inside_tree() else []
+
+	func _hurt(p: Node, key: String, from: Vector2, secs: float) -> bool:
+		var id := "%s%d" % [key, p.get_instance_id()]
+		if float(_cd.get(id, 0.0)) > t:
+			return false
+		_cd[id] = t + secs
+		if is_instance_valid(boss):
+			boss.call("final_hurt", p, 1, from)
+		return true
+
+	func _process(delta: float) -> void:
+		t += delta
+		var ps := _players()
+		# raíces que se cierran: al cerrarse golpean y empujan; cerradas no dejan pasar
+		for g in _gates:
+			var shut := _gate_shut(g)
+			var at: Vector2 = global_position + g[0]
+			for p in ps:
+				var pos: Vector2 = (p as Node2D).global_position + Vector2(0, 12)
+				var d := pos - at
+				if shut and d.length() < GATE_R:
+					var push := d.normalized() if d.length() > 1.0 else Vector2.DOWN
+					(p as Node2D).global_position = at + push * GATE_R - Vector2(0, 12)
+					if not bool(g[2]):
+						_hurt(p, "gate", at, 0.5)
+			if shut and not bool(g[2]) and is_instance_valid(boss):
+				boss.call("_shake", 2.5, 0.12)
+			g[2] = shut
+		# savia: quema (nunca de 1) mientras se está adentro
+		for p in ps:
+			var pos2: Vector2 = (p as Node2D).global_position + Vector2(0, 12)
+			if in_sap(pos2):
+				_hurt(p, "sap", pos2, 0.9)
+		if running and not done:
+			_run(delta, ps)
+		queue_redraw()
+
+	func _run(delta: float, ps: Array) -> void:
+		var near := INF
+		var near_p: Node2D = null
+		for p in ps:
+			var d := ((p as Node2D).global_position - core_global()).length()
+			if d < near:
+				near = d
+				near_p = p
+		# alcanzado en plena carrera
+		if near < TACKLE_R:
+			done = true
+			running = false
+			caught.emit()
+			return
+		# mira hacia atrás (se frena un momento)
+		if look > 0.0:
+			look -= delta
+			if near_p:
+				face = signf(near_p.global_position.x - core_global().x)
+			return
+		_look_t -= delta
+		if _look_t <= 0.0:
+			_look_t = LOOK_EVERY
+			look = LOOK_TIME
+			return
+		var goal := _px(PATH_PX[_seg])
+		var step := goal - core_pos
+		var mv := SPEED * delta
+		if step.length() <= mv:
+			core_pos = goal
+			_seg += 1
+			if _seg >= PATH_PX.size():
+				done = true
+				running = false
+				if near <= CATCH_R:
+					caught.emit()
+				else:
+					escaped.emit()
+				return
+		else:
+			core_pos += step.normalized() * mv
+			if absf(step.x) > 2.0:
+				face = signf(step.x)
+		# deja savia detrás
+		_sap_t -= delta
+		if _sap_t <= 0.0 and _saps.size() < _base_saps + 4:
+			_sap_t = 2.6
+			_saps.append(core_pos + Vector2(0, 14))
+
+	func _draw() -> void:
+		var view := Rect2(-VIEW * 0.5, VIEW)
+		if _bg:
+			draw_texture_rect(_bg, view, false)
+		else:
+			draw_rect(view, Color(0.25, 0.15, 0.08))
+		# camino brillante por delante del núcleo
+		if running and not done:
+			var pts := PackedVector2Array([core_pos])
+			for i in range(_seg, PATH_PX.size()):
+				pts.append(_px(PATH_PX[i]))
+			if pts.size() > 1:
+				draw_polyline(pts, Color(0.45, 1.0, 1.0, 0.22 + 0.12 * sin(t * 5.0)), 10.0)
+		# savia
+		var sap := Spr.tex("boss_rootkit_p_sap")
+		for s in _saps:
+			draw_set_transform(s, 0.0, Vector2(1.0, SAP_R.y / SAP_R.x))
+			draw_circle(Vector2.ZERO, SAP_R.x, Color(0.75, 0.5, 0.1, 0.75))
+			draw_circle(Vector2(-8, -6), SAP_R.x * 0.45, Color(1.0, 0.8, 0.35, 0.5))
+			draw_set_transform(Vector2.ZERO)
+			if sap:
+				var bob := sin(t * 4.0 + s.x) * 3.0
+				draw_texture(sap, s + Vector2(-sap.get_width() * 0.5, -sap.get_height() - 4.0 + bob))
+		# raíces que se cierran
+		var rc := Spr.tex("boss_rootkit_roots_close")
+		for g in _gates:
+			var at: Vector2 = g[0]
+			var shut := _gate_shut(g)
+			var w := _gate_warn(g)
+			if w > 0.0:
+				draw_set_transform(at, 0.0, Vector2(1.0, 0.45))
+				draw_arc(Vector2.ZERO, GATE_R, 0.0, TAU, 28, Color(DANGER, 0.4 + 0.5 * w), 3.0)
+				draw_set_transform(Vector2.ZERO)
+			if rc:
+				var k := 1.35 if shut else 0.55 + 0.25 * w
+				var sy := k if shut else k * 0.5
+				draw_set_transform(at + Vector2(sin(t * 50.0) * 2.0 * w, 8.0), 0.0, Vector2(k, sy))
+				draw_texture(rc, Vector2(-rc.get_width() * 0.5, -rc.get_height()), Color(1, 1, 1, 1.0 if shut else 0.75))
+				draw_set_transform(Vector2.ZERO)
+		# el núcleo huyendo (mira hacia atrás de vez en cuando)
+		var n := "core_flee_%d" % (int(t * 9.0) % 2)
+		var tex := Spr.tex("boss_rootkit_" + n)
+		if tex:
+			var s2 := 0.42
+			var fx := -face if face != 0.0 else 1.0
+			draw_set_transform(core_pos, 0.0, Vector2(s2 * fx, s2))
+			draw_texture(tex, Vector2(-tex.get_width() * 0.5, -tex.get_height()))
+			draw_set_transform(Vector2.ZERO)
+		if look > 0.0:
+			var f := ThemeDB.fallback_font
+			draw_string_outline(f, core_pos + Vector2(-8, -110), "!", HORIZONTAL_ALIGNMENT_LEFT, -1, 40, 6, Color(0, 0, 0))
+			draw_string(f, core_pos + Vector2(-8, -110), "!", HORIZONTAL_ALIGNMENT_LEFT, -1, 40, Color(1, 0.4, 0.3))
+
+
+## TIRA Y AFLOJA: los jugadores tiran de la raíz principal con QTE de tiempo; el jefe tira hacia
+## su lado. La barra va de -1 (gana el jefe) a +1 (lo arrancan). En cooperativo los tirones suman.
+class TugOfWar extends Node2D:
+	signal won
+	signal lost_round
+	const HIT := 0.18
+	const MISS := 0.12
+	const PULL := 0.05
+	const BEAT_GAP := 0.25
+	var boss: Node2D
+	var players: Array = []
+	var bar := 0.0
+	var active := false
+	var resets := 0
+	var t := 0.0
+	var strain := 0.0
+	var slip := 0.0
+	var _qtes := {}              ## id del jugador -> Qte
+	var _next := {}              ## id del jugador -> t del próximo QTE
+	var _ui: CanvasLayer
+	var _ctl: Control
+
+	func _ready() -> void:
+		z_index = 5
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		add_to_group("rootkit_tug")
+		_ui = CanvasLayer.new()
+		_ui.layer = 8
+		add_child(_ui)
+		_ctl = Control.new()
+		_ctl.size = Vector2(1280, 720)
+		_ctl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_ctl.draw.connect(_paint)
+		_ui.add_child(_ctl)
+
+	func start() -> void:
+		active = true
+		for i in players.size():
+			_next[(players[i] as Node).get_instance_id()] = t + 0.4 + i * 0.45
+
+	func stop() -> void:
+		active = false
+		for q in _qtes.values():
+			if is_instance_valid(q):
+				q.queue_free()
+		_qtes.clear()
+
+	func _process(delta: float) -> void:
+		t += delta
+		strain = maxf(0.0, strain - delta * 3.0)
+		slip = maxf(0.0, slip - delta * 2.0)
+		if active:
+			bar -= PULL * delta
+			for p in players:
+				if not is_instance_valid(p):
+					continue
+				var id: int = (p as Node).get_instance_id()
+				if _qtes.has(id) or t < float(_next.get(id, 0.0)):
+					continue
+				_spawn(p, id)
+			_check_end()
+		queue_redraw()
+		_ctl.queue_redraw()
+
+	func _spawn(p: Node, id: int) -> void:
+		var act := str(p.call("act", "action_primary")) if p.has_method("act") else "action_primary"
+		var tag := "" if players.size() < 2 else " P%d" % (players.find(p) + 1)
+		var q := Epic.qte(boss.get_parent(), "timing", act, "¡ARRÁNCALO!" + tag,
+			{"dur": 0.85, "win_from": 0.55, "win_to": 0.9, "col": Color(0.5, 1.0, 0.6), "sub": "Tira cuando el aro llegue al verde"})
+		_qtes[id] = q
+		q.done.connect(func(ok: bool) -> void: _on_beat(p, id, ok))
+
+	func _on_beat(p: Node, id: int, ok: bool) -> void:
+		_qtes.erase(id)
+		_next[id] = t + BEAT_GAP
+		if not active:
+			return
+		if ok:
+			bar += HIT
+			strain = 1.0
+			if is_instance_valid(boss):
+				boss.call("_shake", 7.0, 0.22)
+			Epic.burst(get_parent(), global_position + Vector2(-30, 10), Color(0.4, 0.26, 0.12), 14, 300.0)
+			if is_instance_valid(p):
+				Epic.act(p, "attack", (global_position - (p as Node2D).global_position).normalized())
+				Epic.word(get_parent(), (p as Node2D).global_position + Vector2(0, -90), "¡TIRÓN!", Color(0.6, 1.0, 0.6), 24, 0.5)
+		else:
+			bar -= MISS
+			slip = 1.0
+			if is_instance_valid(p):
+				Epic.word(get_parent(), (p as Node2D).global_position + Vector2(0, -90), "¡SE RESBALA!", Color(1, 0.5, 0.4), 22, 0.5)
+		_check_end()
+
+	func _check_end() -> void:
+		if not active:
+			return
+		if bar >= 1.0:
+			bar = 1.0
+			stop()
+			won.emit()
+		elif bar <= -1.0:
+			# gana el jefe: los arroja hacia atrás (sin matar) y el tira y afloja vuelve a la mitad
+			resets += 1
+			stop()
+			bar = -1.0
+			if is_instance_valid(boss):
+				boss.call("_shake", 10.0, 0.4)
+			for p in players:
+				if not is_instance_valid(p):
+					continue
+				var pl := p as Node2D
+				var away := (pl.global_position - global_position).normalized()
+				if is_instance_valid(boss):
+					boss.call("final_hurt", p, 1, global_position)
+				var tw := pl.create_tween()
+				tw.tween_property(pl, "global_position", pl.global_position + away * 110.0, 0.25).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+				tw.tween_property(pl, "global_position", pl.global_position, 0.5).set_delay(0.35)
+				Epic.word(get_parent(), pl.global_position + Vector2(0, -90), "¡TE ARRASTRA!", Color(1, 0.4, 0.35), 26, 0.8)
+			lost_round.emit()
+			get_tree().create_timer(1.1).timeout.connect(_resume)
+
+	## Después de perder una ronda: la barra vuelve a la mitad y se sigue tirando.
+	func _resume() -> void:
+		if not is_inside_tree() or active:
+			return
+		bar = 0.0
+		start()
+
+	## La raíz principal tensa entre el núcleo (aferrado) y los jugadores.
+	func _draw() -> void:
+		var shake := Vector2(sin(t * 60.0), cos(t * 47.0)) * (3.0 * strain + 2.0 * slip)
+		var core := Spr.tex("boss_rootkit_core_grasp_0")
+		var mr := Spr.tex("boss_rootkit_main_root")
+		var grip := Spr.tex("boss_rootkit_root_grip")
+		# tierra que salta cuando tiran
+		for i in 8:
+			var ph := fmod(t * 2.2 + i * 0.125, 1.0)
+			var a := -PI * 0.5 + (i - 3.5) * 0.3
+			var d := Vector2.from_angle(a) * 70.0 * ph
+			draw_rect(Rect2(Vector2(-20, 20) + d + Vector2(0, 40.0 * ph * ph) - Vector2(4, 4), Vector2(8, 8)), Color(0.4, 0.26, 0.12, (1.0 - ph) * (0.3 + strain)))
+		# la raíz: del núcleo hacia la izquierda-abajo (donde tiran los jugadores)
+		var hand := Vector2(-150, 70) + Vector2(-20, 6) * bar
+		if mr:
+			var dir := hand - Vector2.ZERO
+			var k := dir.length() / float(mr.get_width())
+			draw_set_transform(shake, dir.angle(), Vector2(k, 1.3 + 0.3 * strain))
+			draw_texture(mr, Vector2(0, -mr.get_height() * 0.5))
+			draw_set_transform(Vector2.ZERO)
+		if grip:
+			draw_set_transform(hand + shake, (hand).angle(), Vector2(1.1, 1.1))
+			draw_texture(grip, -grip.get_size() * 0.5)
+			draw_set_transform(Vector2.ZERO)
+		if core:
+			var s := 0.55 + 0.04 * strain
+			draw_set_transform(Vector2(30, 40) + shake * 1.5, 0.0, Vector2(s, s))
+			draw_texture(core, Vector2(-core.get_width() * 0.5, -core.get_height()))
+			draw_set_transform(Vector2.ZERO)
+
+	## Barra grande abajo: quién va ganando.
+	func _paint() -> void:
+		var c := _ctl
+		var r := Rect2(190, 618, 900, 46)
+		var f := ThemeDB.fallback_font
+		c.draw_rect(r.grow(6.0), Color(0.02, 0.03, 0.02, 0.85))
+		c.draw_rect(Rect2(r.position, Vector2(r.size.x * 0.5, r.size.y)), Color(0.35, 0.08, 0.1, 0.9))
+		c.draw_rect(Rect2(r.position + Vector2(r.size.x * 0.5, 0), Vector2(r.size.x * 0.5, r.size.y)), Color(0.08, 0.3, 0.12, 0.9))
+		var mid := r.position.x + r.size.x * 0.5
+		var v := clampf(bar, -1.0, 1.0)
+		var w := r.size.x * 0.5 * absf(v)
+		var fill := Rect2(mid, r.position.y, w, r.size.y) if v >= 0.0 else Rect2(mid - w, r.position.y, w, r.size.y)
+		var col := Color(0.45, 1.0, 0.55) if v >= 0.0 else Color(1.0, 0.35, 0.35)
+		c.draw_rect(fill, Color(col, 0.85 + 0.15 * strain))
+		c.draw_line(Vector2(mid, r.position.y - 8), Vector2(mid, r.end.y + 8), Color(1, 1, 1, 0.8), 3.0)
+		var kx := mid + r.size.x * 0.5 * v
+		c.draw_rect(Rect2(kx - 7, r.position.y - 10, 14, r.size.y + 20), Color(1, 1, 1))
+		c.draw_rect(r.grow(6.0), Color(1, 1, 1, 0.9), false, 3.0)
+		c.draw_string_outline(f, Vector2(r.position.x + 10, r.position.y + 31), "ROOTKIT", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, 5, Color(0, 0, 0))
+		c.draw_string(f, Vector2(r.position.x + 10, r.position.y + 31), "ROOTKIT", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(1, 0.6, 0.6))
+		var you := "EQUIPO" if players.size() > 1 else "TÚ"
+		c.draw_string_outline(f, Vector2(r.end.x - 10 - f.get_string_size(you, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x, r.position.y + 31), you, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, 5, Color(0, 0, 0))
+		c.draw_string(f, Vector2(r.end.x - 10 - f.get_string_size(you, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x, r.position.y + 31), you, HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(0.7, 1.0, 0.7))
+		var ttl := "¡ARRÁNCALO DE RAÍZ!"
+		var tw := f.get_string_size(ttl, HORIZONTAL_ALIGNMENT_LEFT, -1, 28).x
+		c.draw_string_outline(f, Vector2(640 - tw * 0.5, r.position.y - 16), ttl, HORIZONTAL_ALIGNMENT_LEFT, -1, 28, 6, Color(0, 0, 0))
+		c.draw_string(f, Vector2(640 - tw * 0.5, r.position.y - 16), ttl, HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(0.85, 1.0, 0.7))
+
+
+## La planta entera sale del suelo (uprooted_0 en grande, con todas las raíces colgando),
+## se seca (wither_0 -> wither_1) y suelta las hojas.
+class Uprooted extends Node2D:
+	const K := 2.4
+	var rise := 0.0              ## 0..1 cuánto salió
+	var pose := "uprooted_0"
+	var t := 0.0
+	var leaves := false
+	var _leaf: Array = []        ## [pos, vel, rot]
+
+	func _ready() -> void:
+		z_index = 7
+		texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		add_to_group("rootkit_uprooted")
+
+	func _process(delta: float) -> void:
+		t += delta
+		if leaves and _leaf.is_empty():
+			for i in 26:
+				_leaf.append([Vector2(randf_range(-120, 120), randf_range(-420, -120)), Vector2(randf_range(-160, 160), randf_range(-160, 20)), randf() * TAU])
+		for l in _leaf:
+			l[1].y += 140.0 * delta
+			l[1].x *= 0.99
+			l[0] += l[1] * delta + Vector2(sin(t * 3.0 + l[2]) * 30.0 * delta, 0)
+			l[2] += delta * 3.0
+		queue_redraw()
+
+	func _draw() -> void:
+		# pozo en el piso
+		draw_set_transform(Vector2(0, 4), 0.0, Vector2(1.0, 0.35))
+		draw_circle(Vector2.ZERO, 150.0, Color(0.32, 0.2, 0.1))
+		draw_circle(Vector2.ZERO, 126.0, Color(0.04, 0.02, 0.02))
+		draw_set_transform(Vector2.ZERO)
+		var tex := Spr.tex("boss_rootkit_" + pose)
+		if tex:
+			var k := K if pose == "uprooted_0" else K * 1.45
+			var w := tex.get_width() * k
+			var h := tex.get_height() * k
+			var shake := Vector2(sin(t * 40.0), 0) * 3.0 * (1.0 - rise) if pose == "uprooted_0" else Vector2.ZERO
+			if pose == "uprooted_0":
+				# solo se ve lo que ya salió del pozo
+				var vis := clampf(rise, 0.0, 1.0)
+				var src := Rect2(0, 0, tex.get_width(), tex.get_height() * vis)
+				draw_texture_rect_region(tex, Rect2(Vector2(-w * 0.5, -h * vis) + shake, Vector2(w, h * vis)), src)
+			else:
+				draw_texture_rect(tex, Rect2(Vector2(-w * 0.5, -h), Vector2(w, h)), false)
+		# borde delantero del pozo (tapa la base)
+		draw_set_transform(Vector2(0, 4), 0.0, Vector2(1.0, 0.35))
+		draw_arc(Vector2.ZERO, 138.0, 0.15, PI - 0.15, 20, Color(0.32, 0.2, 0.1), 22.0)
+		draw_set_transform(Vector2.ZERO)
+		for l in _leaf:
+			draw_set_transform(l[0], l[2], Vector2(1.0, 0.5))
+			draw_circle(Vector2.ZERO, 7.0, Color(0.35, 0.6, 0.2) if int(l[2] * 10.0) % 2 else Color(0.55, 0.45, 0.2))
+			draw_set_transform(Vector2.ZERO)
