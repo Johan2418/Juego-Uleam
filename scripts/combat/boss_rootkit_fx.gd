@@ -98,6 +98,9 @@ class Body extends Node2D:
 	## Pose del sprite (sin el prefijo "boss_rootkit_").
 	func _sprite_name() -> String:
 		if pose != "":
+			# la forma ROOT nunca muestra poses del brote (respaldo por si alguna se cuela)
+			if root_form and pose.begins_with("sprout_"):
+				return "root_idle_0"
 			return pose
 		if root_form:
 			if mood == 2:

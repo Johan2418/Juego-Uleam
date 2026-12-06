@@ -302,11 +302,40 @@ func move_core(to_bed: int = -1) -> void:
 func _sink(tok: int) -> void:
 	state = "burrowed"
 	body.mood = 0
-	body.pose = "sprout_sink_0"
+	_pose_sink()
 	await get_tree().create_timer(0.35).timeout
 	if tok != _tok:
 		return
 	_set_buried(true)
+
+
+## Pose de hundirse. En la forma ROOT (fase 3) nunca se ve el brote: ROOT se aplasta dentro del
+## cantero (root_burst_0 al revés) levantando tierra.
+func _pose_sink() -> void:
+	if not body.root_form:
+		body.pose = "sprout_sink_0"
+		return
+	body.pose = "root_burst_0"
+	body.squeeze = 1.0
+	_tw(body, "squeeze", 0.15, 0.35)
+	GameFeel.dust(get_parent(), global_position, 8, Vector2(0, -50), 6.0, Vector2(80, 12))
+
+
+## Pose de salir. En la forma ROOT revienta el piso (root_burst_0 con grava) y se estira.
+func _pose_rise(stage: int) -> void:
+	if not body.root_form:
+		body.pose = "sprout_peek_0" if stage == 0 else "sprout_rise_0"
+		return
+	body.pose = "root_burst_0"
+	if stage == 0:
+		body.squeeze = 0.3
+		_tw(body, "squeeze", 0.8, 0.35)
+		var gb := Fx.GravelBurst.new()
+		get_parent().add_child(gb)
+		gb.global_position = global_position
+		_shake(4.0, 0.3)
+	else:
+		_tw(body, "squeeze", 1.0, 0.3)
 
 
 func _set_buried(on: bool) -> void:
@@ -314,6 +343,7 @@ func _set_buried(on: bool) -> void:
 	_body_shape.set_deferred("disabled", on)
 	if on:
 		body.pose = ""
+		body.squeeze = 1.0
 
 
 ## El núcleo llegó a su cantero: el brote asoma, sale a medias y queda entero.
@@ -330,13 +360,14 @@ func _surface(tok: int) -> void:
 	_set_buried(false)
 	state = "idle"
 	_cd = maxf(_cd, 1.2)
-	body.pose = "sprout_peek_0"
+	_pose_rise(0)
 	if not await _wait(0.35, tok):
 		return
-	body.pose = "sprout_rise_0"
+	_pose_rise(1)
 	if not await _wait(0.3, tok):
 		return
 	body.pose = ""
+	body.squeeze = 1.0
 	_move_t = randf_range(MOVE_EVERY[0], MOVE_EVERY[1])
 	_cd = maxf(_cd, PAUSE[phase - 1])
 
@@ -805,7 +836,7 @@ func _atk_drain(tok: int) -> void:
 ## Al final el núcleo queda expuesto ahí mismo.
 func _atk_ambush(tok: int) -> void:
 	body.mood = 0
-	body.pose = "sprout_sink_0"
+	_pose_sink()
 	if not await _wait(0.35, tok):
 		return
 	_set_buried(true)

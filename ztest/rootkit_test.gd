@@ -224,10 +224,32 @@ func _root_checks(arena: Node, boss: Node) -> void:
 	await _wait(1.0)
 	_check("fase 3: el fondo pasa a _caos (y los canteros lo siguen)", bd != null and float(bd.get("_mix")) > 0.9 and bool(boss.get("caos")) and bool(beds[0].get("caos")))
 	# fotos: ROOT en el cantero de abajo a la derecha (lejos del HUD) y el jugador frente a él
-	if int(boss.get("core_bed")) != 5:
-		await _wait_state(boss, ["idle"], 6.0)
+	# Fix H: en la fase 3 hundirse, viajar y salir usan la forma ROOT (nunca el brote)
+	await _wait_state(boss, ["idle"], 6.0)
+	boss.set("_cd", 99.0)
+	var dest := 5 if int(boss.get("core_bed")) != 5 else 4
+	boss.call("move_core", dest)
+	var seen_sprout := ""
+	var tt := 0.0
+	var arrived := false
+	while tt < 8.0:
+		var sn := str(boss.get("body").call("_sprite_name"))
+		if bool(boss.get("body").visible) and sn.begins_with("sprout_"):
+			seen_sprout = sn
+		if int(boss.get("core_bed")) == dest and str(boss.get("state")) == "idle":
+			arrived = true
+		if arrived and str(boss.get("body").get("pose")) == "":
+			break
+		await _wait(0.03)
+		tt += 0.03
+	_check("fase 3: se hunde y sale como ROOT, nunca el brote (%s)" % (seen_sprout if seen_sprout != "" else "ok"), arrived and seen_sprout == "")
+	if dest != 5:
 		boss.call("move_core", 5)
 		await _wait_state(boss, ["idle"], 8.0)
+		var t2 := 0.0
+		while t2 < 2.0 and str(boss.get("body").get("pose")) != "":
+			await _wait(0.05)
+			t2 += 0.05
 	boss.set("_move_t", 999.0)
 	boss.set("_cd", 99.0)
 	var p: Node2D = arena.get("player")
