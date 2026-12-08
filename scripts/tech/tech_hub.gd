@@ -18,6 +18,8 @@ const ARENA_SCENE := "res://scenes/combat/boss_test.tscn"
 const COLISEUM_SCENE := "res://scenes/story/coliseum.tscn"
 const COLISEUM_SCRIPT := "res://scripts/story/story_coliseum.gd"
 const TITLE_SCENE := "res://scenes/title.tscn"
+## Open-house expo loop (tools/tech_music.py).
+const MUSIC := "res://assets/audio/tech_hub.ogg"
 
 const HALL := Rect2(-760, -400, 1520, 720)
 const SPACING := 240.0          ## 5 stands fit in one 1280 px screen
@@ -39,6 +41,7 @@ var _going := false
 var _talking := false
 var _talk_cd := 0.0
 var _ui: HubUi
+var _music: AudioStreamPlayer
 
 
 func _ready() -> void:
@@ -81,6 +84,21 @@ func _ready() -> void:
 	add_child(_ui)
 	if not from_arena:
 		_ui.area_title(_beaten_count())
+	_play_music()
+
+
+func _play_music() -> void:
+	if not ResourceLoader.exists(MUSIC):
+		return
+	var st: AudioStream = load(MUSIC)
+	if st is AudioStreamOggVorbis:
+		(st as AudioStreamOggVorbis).loop = true
+	_music = AudioStreamPlayer.new()
+	_music.stream = st
+	_music.volume_db = -40.0
+	add_child(_music)
+	_music.play()
+	create_tween().tween_property(_music, "volume_db", -8.0, 1.5)
 
 
 func _stand_x(i: int) -> float:
@@ -238,6 +256,8 @@ func _say(lines: Array, choices: Array = []) -> int:
 
 func _leave(scene: String, col: Color) -> void:
 	_going = true
+	if _music:
+		create_tween().tween_property(_music, "volume_db", -40.0, 0.6)
 	var layer := CanvasLayer.new()
 	layer.layer = 20
 	add_child(layer)
