@@ -23,6 +23,35 @@ var gif := false
 var _res: Array = []
 var _guard: Dictionary = {}
 var _phase_events := 0
+## HUD clearance monitor: frames where the boss (or a clone) was drawn above the HUD's bottom edge.
+var _hud_watch := false
+var _hud_frames := 0
+var _hud_bad := 0
+var _hud_worst := 0.0
+
+
+func _process(_d: float) -> void:
+	if not _hud_watch:
+		return
+	var cs := get_tree().current_scene
+	if cs == null or cs.scene_file_path != ARENA:
+		return
+	var boss: Node = cs.get("boss")
+	if boss == null or not is_instance_valid(boss) or str(boss.get("state")) in ["intro", "dead"]:
+		return
+	var line: float = boss.call("hud_world_y", 0.0)
+	var tops: Array = [float(boss.call("sprite_top_world"))]
+	for c in get_tree().get_nodes_in_group("chatgpt_clone"):
+		if c.visible:
+			tops.append((c as Node2D).global_position.y - 215.0)
+	_hud_frames += 1
+	for i in tops.size():
+		var t: float = tops[i]
+		if t < line - 1.0:
+			_hud_bad += 1
+			_hud_worst = maxf(_hud_worst, line - t)
+			print("HUD over: %s by %.1f px, state %s, frame %s, squash %s, moving %s" % ["boss" if i == 0 else "clone", line - t, boss.get("state"), boss.call("frame_name"), boss.get("squash"), boss.call("_moving")])
+			break
 
 
 func _ready() -> void:
@@ -474,6 +503,9 @@ func test_time_to_kill() -> void:
 	var boss := _boss()
 	for p in a.get("players"):
 		p.set("invulnerable", true)
+	_hud_watch = true
+	_hud_frames = 0
+	_hud_bad = 0
 	Engine.time_scale = 4.0
 	var t := 0.0
 	var next := 0.0
@@ -484,7 +516,15 @@ func test_time_to_kill() -> void:
 		if t >= next and str(boss.get("state")) in ["idle", "attack"]:
 			next = t + 1.0 / AVG_DPS
 			boss.call("take_hit", 1, (boss as Node2D).global_position + Vector2(0, 80))
+	# finale too (the time-to-kill run stops at the card)
+	var t2 := 0.0
+	while a.get("_facts_card") == null and t2 < 12.0:
+		await get_tree().create_timer(0.1).timeout
+		t2 += 0.1
 	Engine.time_scale = 1.0
+	_hud_watch = false
+	print("HUD clearance: %d frames, %d above the HUD (worst %.0f px)" % [_hud_frames, _hud_bad, _hud_worst])
+	_check("hud: boss and clones never drawn above the HUD bottom", _hud_frames > 100 and _hud_bad == 0)
 	print("TTK chatgpt: %.0f s at %.1f DPS (max_hp %d)" % [t, AVG_DPS, int(boss.get("max_hp")) if is_instance_valid(boss) else -1])
 	_check("ttk: 2-4 min for an average player", t >= 120.0 and t <= 240.0)
 

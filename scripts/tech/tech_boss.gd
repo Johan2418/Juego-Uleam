@@ -28,6 +28,25 @@ const Spr := preload("res://scripts/combat/boss_sprites.gd")
 const TechData := preload("res://scripts/tech/tech_data.gd")
 
 const OVERDRIVE_AT := 0.5
+## Screen y of the boss HUD's bottom edge (boss_hud.gd: y 6 + H 96) and the clearance kept below it.
+const HUD_BOTTOM := 102.0
+const HUD_MARGIN := 12.0
+## Poses an idle/attacking boss can show (their tallest one decides how high it may stand).
+const FIGHT_POSES := ["idle_0", "idle_1", "move_0", "move_1", "cast_0", "hurt_0", "taunt_0",
+	"atk_a_0", "atk_a_1", "atk_b_0", "atk_b_1", "atk_c_0", "atk_c_1", "atk_heavy_0", "atk_heavy_1"]
+const OD_POSES := ["od_0", "od_1", "od_2", "od_idle_0", "od_idle_1"]
+const FIN_POSES := ["fin_0", "fin_1", "fin_2"]
+## Largest squash stretch (release) — the HUD clearance assumes it.
+const MAX_STRETCH := 1.18
+## texture path -> content top relative to the anchor (negative px)
+static var _tops: Dictionary = {}
+var _heights: Dictionary = {}
+## Movement tweens write this, not global_position: every write is kept clear of the HUD.
+var move_pos: Vector2:
+	get:
+		return global_position
+	set(v):
+		global_position = keep_clear(v)
 ## States in which the boss takes no damage and deals none.
 const LOCKED := ["intro", "overdrive", "dead", "paused", "final"]
 const CENTER := Vector2(0, -110)
@@ -225,6 +244,8 @@ func start_intro(skip: bool) -> void:
 func begin_fight() -> void:
 	state = "idle"
 	_cd = 1.0
+	# arena spawn point (0, -40) is under the HUD for a tall boss: settle into the middle band
+	reposition(false, clear_spot(global_position, poses_height(FIGHT_POSES)))
 
 
 func pause_ai() -> void:
@@ -278,6 +299,10 @@ func _process(delta: float) -> void:
 		rig.position = bob + recoil + jit
 		rig.rotation = lerpf(rig.rotation, clampf(_vx / 900.0, -0.16, 0.16), minf(1.0, delta * 8.0))
 		rig.scale = squash
+		# safety net: never under the boss HUD (cameras move; targets are already clear)
+		if state not in ["intro", "dead"]:
+			# the camera moves too: re-check every frame (movement itself goes through move_pos)
+			global_position = keep_clear(global_position)
 	if moving_fast:
 		_ghost_t -= delta
 		if _ghost_t <= 0.0:
@@ -348,20 +373,118 @@ func _afterimage() -> void:
 	g.global_position = global_position + rig.position
 
 
-## A spot on the open floor to move to: around the target, at a fighting distance, never a tiny step.
+# --- keeping clear of the boss HUD -----------------------------------------------------
+
+## Content top of a pose texture relative to its anchor (the image centre), from its pixels (cached).
+static func content_top(tex: Texture2D) -> float:
+	if tex == null:
+		return -240.0
+	var key := tex.resource_path if tex.resource_path != "" else str(tex.get_instance_id())
+	if not _tops.has(key):
+		var img := tex.get_image()
+		var top := 0.0
+		if img:
+			top = float(img.get_used_rect().position.y) - tex.get_height() * 0.5
+		_tops[key] = top
+	return _tops[key]
+
+
+## Tallest content over `poses` (px above the anchor, positive). Cached per list.
+func poses_height(poses: Array) -> float:
+	var key := ",".join(poses)
+	if _heights.has(key):
+		return _heights[key]
+	var h := 0.0
+	for p in poses:
+		var tex: Texture2D = Spr.tex("boss_%s_%s" % [kind(), p])
+		if tex:
+			h = maxf(h, -content_top(tex))
+	h = h if h > 0.0 else 240.0
+	_heights[key] = h
+	return h
+
+
+## Height the HUD clearance assumes right now: the tallest pose the boss may switch to in this state.
+func guard_height() -> float:
+	match state:
+		"overdrive":
+			return poses_height(OD_POSES)
+		"final", "dead":
+			return poses_height(FIN_POSES)
+	return poses_height(FIGHT_POSES)
+
+
+## World y of the HUD's bottom edge (+ margin) in the highest camera view.
+func hud_world_y(margin: float = HUD_MARGIN) -> float:
+	var y := -INF
+	if is_inside_tree():
+		for c in Epic.cams(get_tree()):
+			var cam: Camera2D = c
+			var z := maxf(0.01, cam.zoom.y)
+			var top := cam.get_screen_center_position().y - 360.0 / z
+			y = maxf(y, top + (HUD_BOTTOM + margin) / z)
+	return y if y > -INF else arena_rect.position.y
+
+
+## Top of what is drawn right now (pose content, bob, squash), in world y.
+func sprite_top_world() -> float:
+	var tex: Texture2D = Spr.tex("boss_%s_%s" % [kind(), frame_name()])
+	var off := rig.position.y if rig else 0.0
+	var sy := squash.y if rig else 1.0
+	return global_position.y + off + content_top(tex) * sy
+
+
+## A feet position pushed down (if needed) so the tallest pose of this state, fully stretched, clears the HUD.
+func keep_clear(p: Vector2) -> Vector2:
+	if not is_inside_tree() or state in ["intro", "dead"]:
+		return p
+	var off := rig.position.y if rig else 0.0
+	var top := p.y + off - guard_height() * MAX_STRETCH
+	var over := hud_world_y(HUD_MARGIN) - top
+	if over > 0.0:
+		p.y += over
+	return p
+
+
+## Lowest-allowed-height feet y for content `height` px tall (plus room for bob and stretch).
+func clear_y(height: float) -> float:
+	return hud_world_y() + height * MAX_STRETCH + 14.0
+
+
+## Pushes a spot down so a boss/helper `height` px tall stays below the HUD; biased to the middle band.
+func clear_spot(p: Vector2, height: float) -> Vector2:
+	var lo := clear_y(height)
+	p.x = clampf(p.x, arena_rect.position.x + 110.0, arena_rect.end.x - 110.0)
+	p.y = clampf(maxf(p.y, lo), arena_rect.position.y + 120.0, arena_rect.end.y - 150.0)
+	return p
+
+
+## A spot on the open floor to move to: around the target, in the middle band of the floor, below the
+## HUD, never a tiny step.
 func pick_spot() -> Vector2:
 	var tg := target()
 	var center := tg.global_position if tg else arena_rect.get_center()
+	var h := poses_height(FIGHT_POSES)
+	var lo := clear_y(h)
+	var band := Vector2(lo, maxf(lo, minf(lo + 140.0, arena_rect.end.y - 150.0)))
 	var best := global_position
 	for i in 12:
-		var a := randf_range(PI * 1.1, PI * 1.9)   # above the target (the boss faces down the arena)
-		var p := center + Vector2.RIGHT.rotated(a) * randf_range(190.0, 290.0)
-		p.x = clampf(p.x, arena_rect.position.x + 110.0, arena_rect.end.x - 110.0)
-		p.y = clampf(p.y, arena_rect.position.y + 230.0, arena_rect.end.y - 160.0)
-		if p.distance_to(global_position) >= 130.0:
+		var p := Vector2(center.x + randf_range(-300.0, 300.0), randf_range(band.x, band.y))
+		p = clear_spot(p, h)
+		if p.distance_to(global_position) >= 130.0 and p.distance_to(center) >= 150.0:
 			return p
 		best = p
 	return best
+
+
+## Before a tall cinematic (overdrive / finale): glide down so those poses clear the HUD too.
+func _stage_for(poses: Array) -> void:
+	var to := clear_spot(global_position, poses_height(poses))
+	if to.y <= global_position.y + 1.0:
+		return
+	var tw := create_tween()
+	tw.tween_property(self, "move_pos", to, 0.35).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	await tw.finished
 
 
 ## Moves with an eased tween: a glide, or a quick dash with afterimages and a landing squash.
@@ -376,12 +499,12 @@ func reposition(dash: bool = false, to: Vector2 = Vector2.INF) -> void:
 	if dash:
 		moving_fast = true
 		pulse_squash(Vector2(1.15, 0.85), 0.06, 0.1)
-		_move_tw.tween_property(self, "global_position", to, clampf(dist / 900.0, 0.18, 0.32)).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+		_move_tw.tween_property(self, "move_pos", to, clampf(dist / 900.0, 0.18, 0.32)).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
 		_move_tw.tween_callback(func() -> void:
 			moving_fast = false
 			pulse_squash(Vector2(1.22, 0.8), 0.05, 0.4))
 	else:
-		_move_tw.tween_property(self, "global_position", to, clampf(dist / 260.0, 0.45, 1.0)).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		_move_tw.tween_property(self, "move_pos", to, clampf(dist / 260.0, 0.45, 1.0)).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 
 
 ## Called when an attack ends: short recovery, then a new spot (glide, sometimes a dash).
@@ -480,6 +603,9 @@ func _start_overdrive() -> void:
 	phase = 2
 	_lock_players(true)
 	phase_changed.emit(2, overdrive_title())
+	await _stage_for(OD_POSES)
+	if state != "overdrive" or not is_inside_tree():
+		return
 	await _overdrive()
 	if state != "overdrive" or not is_inside_tree():
 		return   # paused / left during the cinematic
@@ -524,6 +650,7 @@ func _die() -> void:
 	_cleanup()
 	remove_from_group("enemies")
 	state = "final"
+	await _stage_for(FIN_POSES)
 	await _finale()
 	state = "dead"
 	defeated.emit()

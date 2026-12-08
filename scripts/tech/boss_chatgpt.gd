@@ -12,6 +12,8 @@ const Fx := preload("res://scripts/tech/boss_chatgpt_fx.gd")
 const Dialogue := preload("res://scripts/story/dialogue.gd")
 
 const CLONES := 3
+## clone_glitch drawn feet-down (202 px) + its bob/orbit.
+const CLONE_HEIGHT := 215.0
 const SHUFFLE_EVERY := 7.0
 const CLONE_SHOT_EVERY := 4.5
 
@@ -241,7 +243,9 @@ func _regenerate(tok: int) -> void:
 		return
 	_set_pose("atk_c_0", 0.9)
 	var icon := Fx.RegenIcon.new()
-	spawn_helper(icon, global_position + head_point() + Vector2(0, -70))
+	var at := global_position + head_point() + Vector2(0, -70)
+	at.y = maxf(at.y, hud_world_y() + 45.0)
+	spawn_helper(icon, at)
 	if not await windup(0.8):
 		return
 	_set_pose("atk_c_1", 0.55)
@@ -319,8 +323,8 @@ func free_spot() -> Vector2:
 	var best := Vector2.ZERO
 	var best_d := -1.0
 	for i in 18:
-		var p := Vector2(randf_range(arena_rect.position.x + 120.0, arena_rect.end.x - 120.0),
-			randf_range(arena_rect.position.y + 230.0, arena_rect.position.y + 470.0))
+		var p := clear_spot(Vector2(randf_range(arena_rect.position.x + 120.0, arena_rect.end.x - 120.0),
+			randf_range(arena_rect.position.y + 230.0, arena_rect.position.y + 470.0)), CLONE_HEIGHT)
 		var d := p.distance_to(global_position)
 		for pl in CoopBoss.targets(get_tree()):
 			d = minf(d, p.distance_to((pl as Node2D).global_position) * 1.2)
@@ -376,7 +380,7 @@ func _finale() -> void:
 	_fin_step = 1
 	var box := Fx.ErrorBox.new()
 	get_parent().add_child(box)
-	box.global_position = global_position + Vector2(190, -60)
+	box.global_position = global_position + Vector2(190, -10)
 	GameFeel.flash(rig, 0.2, Color(1, 0.6, 0.6))
 	await get_tree().create_timer(2.0).timeout
 	_fin_step = 2

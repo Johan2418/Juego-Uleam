@@ -100,6 +100,8 @@ class Wall extends Node2D:
 		z_index = 4
 		_tex = Spr.tex("boss_chatgpt_bubble")
 		y = arena.position.y + 40.0
+		if boss and is_instance_valid(boss) and boss.has_method("hud_world_y"):
+			y = maxf(y, float(boss.call("hud_world_y")) + 24.0)   # starts below the boss HUD
 		global_position = Vector2.ZERO
 
 	func gap_point() -> Vector2:
@@ -391,7 +393,7 @@ class ReplyStream extends Node2D:
 			if _tex:
 				Spr.draw_centered(self, _tex, p, i % 2 == 1)
 		var shown := TEXT.substr(0, mini(TEXT.length(), int(_t * 40.0)))
-		St.title(self, Vector2(0, -190), shown + ("▌" if fmod(_t, 0.5) < 0.3 else ""), 16, Color.WHITE, Color(0.05, 0.1, 0.08), HORIZONTAL_ALIGNMENT_CENTER, 560, 0.0)
+		St.title(self, Vector2(0, 46), shown + ("▌" if fmod(_t, 0.5) < 0.3 else ""), 16, Color.WHITE, Color(0.05, 0.1, 0.08), HORIZONTAL_ALIGNMENT_CENTER, 560, 0.0)
 
 
 ## "Something went wrong. Regenerate?" (finale, step 2).
