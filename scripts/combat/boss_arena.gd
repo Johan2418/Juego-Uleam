@@ -791,7 +791,8 @@ func _on_victory() -> void:
 	_lock_player(true)
 	var secs := int((Time.get_ticks_msec() - _t0) / 1000.0)
 	var rank := "S" if _hits_taken <= 2 else ("A" if _hits_taken <= 5 else ("B" if _hits_taken <= 9 else "C"))
-	GameState.record_victory(boss_kind, rank, secs)   # el salón dora la estatua
+	if not GameState.is_tech():   # TECNOLOGÍA nunca escribe user://progress.cfg
+		GameState.record_victory(boss_kind, rank, secs)   # el salón dora la estatua
 	if story:
 		await _story_victory(rank, secs)
 		return
@@ -885,7 +886,8 @@ func _story_victory(rank: String, secs: int) -> void:
 		["SUDO", "Uff... ¡Alto, alto! Suficiente.", "tired"],
 		["SUDO", "Rango %s en %d:%02d. No lo voy a negar: me sorprendiste." % [rank, secs / 60, secs % 60], "surprised"],
 		["SUDO", "Lo que viene allá afuera no va a ser una charla. Pero ya tienes lo que necesitas.", "serious"],
-		["SUDO", "Estás listo. Sigue con la historia; si quieres repasar o medirte otra vez conmigo, aquí estaré.", "proud"],
+		["SUDO", "Estás listo. ¡La expo te espera! Si quieres repasar o medirte otra vez conmigo, aquí estaré." if GameState.is_tech()
+			else "Estás listo. Sigue con la historia; si quieres repasar o medirte otra vez conmigo, aquí estaré.", "proud"],
 	])
 	await d.finished
 	load(STORY_COLISEUM).entry = "after_win"

@@ -147,6 +147,8 @@ func record_victory(kind: String, rank: String, secs: int) -> void:
 
 
 func save_progress() -> void:
+	if is_tech():   # TECNOLOGÍA (casa abierta) nunca toca user://progress.cfg
+		return
 	var cfg := ConfigFile.new()
 	for k in bosses_defeated.keys():
 		var d: Dictionary = bosses_defeated[k]
