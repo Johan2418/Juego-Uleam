@@ -272,6 +272,8 @@ class Marker extends Node2D:
 ## Finale 1: the farewell written in an artifact panel.
 class Farewell extends Node2D:
 	const TEXT := "You're absolutely right."
+	const LINE1 := "You're absolutely"
+	const LINE2 := "right."
 	var _t := 0.0
 	var _tex: Texture2D
 
@@ -291,9 +293,15 @@ class Farewell extends Node2D:
 			Spr.draw_centered(self, _tex, Vector2.ZERO, false, 1.15)
 		else:
 			draw_rect(Rect2(-125, -75, 250, 150), CREAM)
-		var shown := TEXT.substr(0, mini(TEXT.length(), int(maxf(0.0, _t - 0.35) * 18.0)))
-		var cur := "▌" if fmod(_t, 0.5) < 0.3 and shown.length() < TEXT.length() else ""
-		St.title(self, Vector2(0, 8), shown + cur, 18, Color(0.35, 0.16, 0.08), CREAM, HORIZONTAL_ALIGNMENT_CENTER, 220, 0.0)
+		# two centred lines so the whole sentence fits inside the scroll; near-black with a light outline
+		var n := mini(TEXT.length(), int(maxf(0.0, _t - 0.35) * 18.0))
+		var cur := "▌" if fmod(_t, 0.5) < 0.3 and n < TEXT.length() else ""
+		var l1 := LINE1.substr(0, mini(n, LINE1.length()))
+		var l2 := LINE2.substr(0, maxi(0, n - LINE1.length() - 1))
+		var ink := Color(0.07, 0.05, 0.04)
+		var edge := Color(1.0, 0.97, 0.9)
+		St.title(self, Vector2(0, -8), l1 + (cur if n <= LINE1.length() else ""), 27, ink, edge, HORIZONTAL_ALIGNMENT_CENTER, 240, 0.0)
+		St.title(self, Vector2(0, 26), l2 + (cur if n > LINE1.length() else ""), 27, ink, edge, HORIZONTAL_ALIGNMENT_CENTER, 240, 0.0)
 
 
 ## Finale 2: the sunburst rays fold inward into the head and the light goes out.
