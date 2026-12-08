@@ -47,7 +47,7 @@ ARENA_SIZE = (1672, 941)
 PORTRAIT_SIZE = S.PORTRAIT_SIZE
 LOGO_SIZE = 128
 ## In-game height of base8 idle_0 (top of the head to the ground marker). One scale per kind.
-STAND_H = {"chatgpt": 236}
+STAND_H = {"chatgpt": 236, "claude": 240}
 
 POSES = {
     "base8": ["idle_0", "idle_1", "move_0", "move_1", "cast_0", "hurt_0", "dazed_0", "taunt_0"],
@@ -58,8 +58,14 @@ POSES = {
 ITEMS = {
     "chatgpt": [("bubble", 44), ("text_wall", 120), ("regen_icon", 72), ("token", 24),
                 ("clone_glitch", 200), ("cursor_blink", 26), ("error_box", 150), ("spark", 28)],
+    "claude": [("fan_ray", 90), ("artifact", 120), ("artifact_shadow", 130), ("thinking", 74),
+               ("lead_marker", 64), ("ray_heavy", 130), ("farewell_panel", 220), ("paper_fragment", 34)],
 }
 PORTRAITS = ["neutral", "angry", "hurt"]
+## Kinds with no green of their own: the dark outline ring blended with the mint gets its green pulled
+## down (2 px band next to the background). Not for green bosses (chatgpt, supabase).
+RING_DESPILL = {"claude"}
+_despill = False
 
 
 # --- masks ---------------------------------------------------------------------------------
@@ -75,6 +81,17 @@ def _load(path: Path) -> tuple[np.ndarray, np.ndarray]:
         for dx in (-1, 0, 1):
             near |= bg[1 + dy:1 + dy + fg.shape[0], 1 + dx:1 + dx + fg.shape[1]]
     fg &= ~(near & (dist < FRINGE_DIST))
+    if _despill:
+        band = np.zeros(fg.shape, dtype=bool)
+        bgp = np.pad(~fg, 2, constant_values=True)
+        for dy in range(-2, 3):
+            for dx in range(-2, 3):
+                band |= bgp[2 + dy:2 + dy + fg.shape[0], 2 + dx:2 + dx + fg.shape[1]]
+        out = rgb.astype(np.int32).copy()
+        r, g, b = out[..., 0], out[..., 1], out[..., 2]
+        spill = fg & band & (g > np.maximum(r, b) + 6) & ((r * 3 + g * 6 + b) // 10 < 170)
+        g[spill] = np.maximum(r, b)[spill]
+        rgb = out.clip(0, 255).astype(np.uint8)
     return rgb, fg
 
 
@@ -122,11 +139,12 @@ def _anchor(m: np.ndarray) -> tuple[float, float, np.ndarray]:
     body_bottom = np.nonzero((lab == body).any(axis=1))[0].max()
     best = None
     for i in range(1, n + 1):
-        if not 60 <= areas[i] <= 260:
+        if not 60 <= areas[i] <= 420:
             continue
         ys, xs = np.nonzero(lab == i)
         bw, bh = xs.max() - xs.min() + 1, ys.max() - ys.min() + 1
-        if not (8 <= bw <= 18 and 8 <= bh <= 18 and abs(bw - bh) <= 3):
+        # a small square (chatgpt) or diamond (claude) marker
+        if not (8 <= bw <= 26 and 8 <= bh <= 26 and abs(bw - bh) <= 4):
             continue
         if ys.min() < body_bottom - 40:
             continue
@@ -377,6 +395,7 @@ if __name__ == "__main__":
     args = ap.parse_args()
     if not args.verify_only:
         if args.kind:
+            _despill = args.kind in RING_DESPILL
             for d in (BOSS_OUT / args.kind, PORTRAIT_OUT, ARENA_OUT):
                 d.mkdir(parents=True, exist_ok=True)
             slice_poses(args.src, args.kind)

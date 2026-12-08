@@ -245,7 +245,7 @@ func begin_fight() -> void:
 	state = "idle"
 	_cd = 1.0
 	# arena spawn point (0, -40) is under the HUD for a tall boss: settle into the middle band
-	reposition(false, clear_spot(global_position, poses_height(FIGHT_POSES)))
+	reposition(false, clear_spot(global_position, poses_height(fight_poses())))
 
 
 func pause_ai() -> void:
@@ -404,6 +404,11 @@ func poses_height(poses: Array) -> float:
 	return h
 
 
+## Poses this boss may show while idle/attacking (override to add phase-2 idle frames, etc.).
+func fight_poses() -> Array:
+	return FIGHT_POSES
+
+
 ## Height the HUD clearance assumes right now: the tallest pose the boss may switch to in this state.
 func guard_height() -> float:
 	match state:
@@ -411,7 +416,7 @@ func guard_height() -> float:
 			return poses_height(OD_POSES)
 		"final", "dead":
 			return poses_height(FIN_POSES)
-	return poses_height(FIGHT_POSES)
+	return poses_height(fight_poses())
 
 
 ## World y of the HUD's bottom edge (+ margin) in the highest camera view.
@@ -464,7 +469,7 @@ func clear_spot(p: Vector2, height: float) -> Vector2:
 func pick_spot() -> Vector2:
 	var tg := target()
 	var center := tg.global_position if tg else arena_rect.get_center()
-	var h := poses_height(FIGHT_POSES)
+	var h := poses_height(fight_poses())
 	var lo := clear_y(h)
 	var band := Vector2(lo, maxf(lo, minf(lo + 140.0, arena_rect.end.y - 150.0)))
 	var best := global_position
