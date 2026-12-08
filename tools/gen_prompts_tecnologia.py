@@ -1,7 +1,7 @@
 """Generate TECNOLOGIA's 42 art briefs; preserve existing checklist marks.
 
-Standard library only. Run from any directory. Only five masters and logos
-are authorized now; Johan must approve masters before production sheets.
+Standard library only. Run from any directory. Johan approves masters before
+production sheets; the preserved checklist records current approvals/checkpoints.
 """
 from pathlib import Path
 
@@ -18,7 +18,7 @@ STYLE = (
     "2D pixel art game asset for a top-down 3/4 view action-RPG, 16-bit SNES style, "
     "crisp black outlines, hard square pixels, no anti-aliasing, blur, smooth gradients or painterly shading. "
     "Flat solid mint background (#A0EFA5), no texture, scenery or cast shadows. "
-    "Use hard stepped color clusters, including Gemini's blue-purple-pink gradient. "
+    "Use hard stepped color clusters within this boss's own palette. "
 )
 NO = (" Real product logos ARE required and must be faithful and recognizable. No labels, "
       "watermarks, borders or extra text; only explicitly requested functional glyphs. "
@@ -70,13 +70,13 @@ BOSSES = {
         "chaos": "court split by twin crystalline fissures, blue and pink crystal debris at perimeter, bent fence, emblem still clear; keep central playable court open",
     },
     "cursor": {
-        "look": "Dark gray and white figure: faithful Cursor isometric cube/arrow logo forms the body/core, a giant clear mouse-pointer silhouette rises from it, short trails of abstract code bars, angular hard faceted planes. ",
+        "look": "Dark gray and white figure: faithful 2025 Cursor hexagonal isometric cube forms the body/core, seen corner-on with vertices at top and bottom; charcoal and gray faces split into flat facets, a wide white upper facet and light-gray lower facet form an integrated wedge pointing diagonally upper-right. No media play triangle or separate pointer inside the logo. A giant separate mouse-pointer silhouette rises ABOVE the core, short trails of abstract code bars, angular hard faceted planes. Official shape reference: cursor.com/en-US/brand. ",
         "overdrive": "Agent mode: main cube-pointer figure opens its facets and commands exactly three smaller independent cube-pointer agents, short red/green diff trails, no extra assistants. ",
         "attacks": ("aim ghost autocomplete pointer", "trace ghost text path as short code bars", "wind up red deletion sweep", "release red and green diff lines", "raise pointer to call agents", "dispatch mini cursors", "charge giant replacement diff", "sweep giant pointer downward to accept diff"),
         "finale": ("body framed by red minus and green plus diff bars", "giant pointer accepts replacement", "cube-arrow dissolves into clean code squares"),
         "proj": (("ghost_tab", "one pale ghost autocomplete code-bar trail"), ("ghost_burst", "one white pixel detonation"), ("diff_remove", "one red horizontal diff bar with minus glyph"), ("diff_add", "one green horizontal diff bar with plus glyph"), ("mini_cursor", "one miniature faithful cube-pointer agent"), ("pointer", "one large white mouse pointer"), ("accept_icon", "one green checkmark accept icon"), ("code_fragment", "one gray code fragment with angle bracket glyphs")),
-        "spot": "ULEAM aula de programación: computer desks along left and right walls, cables kept to edges, large top-wall monitor with faithful white Cursor cube/arrow logo; open central classroom floor",
-        "chaos": "broken monitors and chairs at edges, red/green diff traces across tiles, exposed cables, fractured main display retaining clear logo; central floor stays navigable",
+        "spot": "ULEAM campus computer lab at dusk/night: modern rectangular dark navy-blue room lit by rows of monitors on metal workstation benches along both sides, tucked-in office chairs, overhead cable trays, narrow rectangular dusk windows, large top-wall projector screen displaying the faithful faceted Cursor cube logo; broad open central tiled floor; no arched windows, wooden bookshelves, library desk or green board",
+        "chaos": "cracked monitors show red/green diff glitches, chairs knocked over at sides, broken keyboards and torn exposed cables with sparks; preserve readable projector logo, camera and open central floor",
     },
     "supabase": {
         "look": "Stocky armored figure built from dark charcoal database table blocks with visible row divisions; faithful Supabase green #3ecf8e two-part angular lightning-bolt logo is its large chest/core, strong block arms and feet. ",
@@ -84,8 +84,8 @@ BOSSES = {
         "attacks": ("lift database blocks to assemble wall", "plant table wall leaving exits", "pull one horizontal database row back", "slide row forward", "charge green lightning core", "fire realtime bolt", "raise segmented shield", "rotate shield and strike through the open wedge"),
         "finale": ("bolt core shorts while table seams separate", "table armor collapses into blocks", "empty disconnected blocks and extinguished bolt"),
         "proj": (("table_wall", "one table-block wall section with rows"), ("row_slide", "one long horizontal sliding database row"), ("realtime_bolt", "one faithful green two-part Supabase bolt"), ("shield_segment", "one curved charcoal-green table shield segment"), ("lock", "one closed padlock icon"), ("open_side", "one green open-wedge vulnerability marker"), ("table_fragment", "one broken database table block"), ("disconnect_spark", "one short-circuit green-white pixel spark")),
-        "spot": "ULEAM archivo/secretaría: archive shelves and filing cabinets at left and right, administrative counter at top, open central aisle; faithful large Supabase green bolt mural on charcoal rear wall",
-        "chaos": "collapsed filing cabinets and loose folders along edges, broken shield-like table blocks, electrical scorch pixels; logo mural visible and central aisle clear",
+        "spot": "ULEAM university server room/data center: windowless industrial steel room, metal server racks with green status LEDs along walls, raised-floor access tiles and ventilation grilles, large cooling ducts overhead; faithful green two-part Supabase lightning bolt glows directly on main rear rack doors; broad clear central floor; no arched windows, wooden bookshelves, administrative desk, library or green board",
+        "chaos": "racks toppled along edges, damaged cooling ducts, sparks, torn cables and green electric arcs, displaced floor panels near perimeter; preserve glowing bolt on main rack doors, camera and open central floor",
     },
 }
 
@@ -150,7 +150,7 @@ def make_sheets():
                    "equal square cells, centered with equal visual size and generous empty margins. "
                    "Left to right: OpenAI six-loop interlaced knot in #10a37f; Claude irregular orange "
                    "#d97757 sunburst asterisk; Gemini concave four-point star in stepped blue-purple-pink; "
-                   "Cursor dark/white isometric cube-arrow; Supabase two-part angular green #3ecf8e bolt. "
+                   "Cursor charcoal/gray hexagonal isometric cube with integrated light faceted wedge pointing upper-right, never a media play triangle; Supabase two-part angular green #3ecf8e bolt. "
                    "Use exact recognizable logo geometry, no bodies, props or shadows. " + NO))
     sheets.append(("D", "arenas/tech_hub.png", (PLAYER,), "LOCKED until masters approved; NO LOGOS in hub.",
                    "2D pixel art top-down 3/4 ULEAM campus courtyard as a university open-house expo. "
@@ -175,7 +175,7 @@ def prompts_md():
            "Design: `docs/superpowers/specs/2026-12-07-modo-tecnologia-design.md`.\n",
            "Cell order and locations: Task 1, `docs/superpowers/plans/2026-12-07-modo-tecnologia.md`.\n",
            f"Delivery root OUTSIDE git: `{DELIVERY.as_posix()}/`; all paths below are relative to it.\n",
-           "Generate ONLY the five masters and tech_logos5.png now. Johan approves each master before other sheets.\n",
+           "Johan approves each master before production. Follow current approvals and checkpoint limits in GROKBOT_TECNOLOGIA.md.\n",
            "Real logos explicitly authorized. Deepfake approved v2 lives at boss_deepfake_full.png.\n",
            "Finale dialogue/text is drawn in code; art uses blank panels except specified functional glyphs.\n"]
     for group in GROUP_TITLES:
@@ -194,7 +194,7 @@ def grokbot_md():
              "Generator: `tools/gen_prompts_tecnologia.py` (never overwrites an existing checklist).", "",
              "## Rules",
              "- One image per generation; attach listed references in order; use the full prompt.",
-             "- Generate ONLY five masters and tech_logos5.png now; WAIT for Johan's approval.",
+             "- Generate masters and logos first; then follow Johan's approvals and checkpoint limits recorded below.",
              "- A saved image is not approved. Never generate other sheets before master approval.",
              f"- Delivery root outside git: `{DELIVERY.as_posix()}/`; arenas go in its arenas/ subfolder.",
              "- Sprites: flat #A0EFA5 mint; SNES pixels; same player scale and density.",
@@ -221,7 +221,7 @@ def main():
     checklist = REF / "GROKBOT_TECNOLOGIA.md"
     if not checklist.exists():
         checklist.write_text(grokbot_md(), encoding="utf-8", newline="\n")
-    print(f"ok: {len(SHEETS)} briefs; existing checklist preserved; only 6 images authorized now")
+    print(f"ok: {len(SHEETS)} briefs; existing checklist preserved with its approvals/checkpoint limits")
 
 
 if __name__ == "__main__":
