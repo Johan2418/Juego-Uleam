@@ -182,6 +182,41 @@ J ataque leve (combo) · K especial (cooldown) · L parry · Espacio ultimate (m
 
 **Detalle histórico de rondas de pulido (resumen):** Pulido 1 (127/128 hojas), Pulido 2 (caminata 8 frames + combos 8 de espaldas con HAND RULE), corrección de color ChatGPT (COLOR_MATCH), unificación de escala, Pulido 3 (133/134; 131 aceptadas), fix "se encogen al atacar", fix proporciones diagonal, fix "mini salto" mago/chain (`MID_ALLOW`), tamaño estándar único.
 
+## 5b. Modo TECNOLOGÍA (casa abierta)
+
+**Qué es.** Un modo de la portada pensado para la casa abierta de la universidad: cada visitante juega el tutorial de Sudo y luego pelea contra su IA o herramienta favorita. Después de la pelea, el personal conversa con el visitante sobre esa herramienta (la tarjeta de datos final da 3 temas de conversación). Logos reales por decisión del dueño (no comercial, no se publica). Diseño: `docs/superpowers/specs/2026-12-07-modo-tecnologia-design.md`; plan: `docs/superpowers/plans/2026-12-07-modo-tecnologia.md`; hoja para el personal: `docs/superpowers/notes/2026-12-08-tecnologia-casa-abierta.md`.
+
+**Recorrido.** Portada → TECNOLOGÍA → selección de personaje → coliseo (mismo tutorial de Sudo, se puede saltar) → Sudo ofrece un duelo de práctica **opcional** (Sí/No) → la puerta del fondo lleva a la **expo** (`scenes/tech/tech_hub.tscn`, patio con 5 stands con logo) → acercarse a un stand y E = pelea → al ganar: final propio del boss → tarjeta de datos → vuelta a la expo con ese stand iluminado. En la expo, Sudo vuelve a ofrecer el duelo; Esc/Start → "¿Terminar visita?" → portada.
+
+**Progreso por visitante.** Todo vive en memoria en `GameState.tech_session` (tutorial, duelo, `beaten_<kind>`), al que llegan `story_get/story_set` cuando `mode == "tecnologia"`. Se borra al elegir TECNOLOGÍA en la portada (`tech_reset()`). El modo **nunca escribe** `user://progress.cfg`: `save_progress()` no hace nada en este modo y la arena no llama a `record_victory`. Los bots lo comprueban comparando los bytes del archivo.
+
+**Los 5 bosses** (base común `scripts/tech/tech_boss.gd`: una sola barra, sin muescas, un único evento al 50 % que un golpe no puede saltarse, cinemática con el boss invulnerable y los jugadores quietos, capa de animación procedural, tope bajo el HUD):
+
+| Boss | Lugar | Fase 1 | Evento 50 % | Final |
+|---|---|---|---|---|
+| CHATGPT | biblioteca | burbujas que persiguen, muro de texto con hueco, regenerar | ALUCINACIÓN: 3 clones; solo el real (cursor parpadeando) recibe daño | respuesta infinita → "Something went wrong. Regenerate?" → se deshace en tokens |
+| CLAUDE | plaza central | abanico de rayos, paneles que caen y quedan de cobertura | PENSANDO…: "Thinking…" y apunta adonde vas a estar (mira 0,4 s antes) | "You're absolutely right." en un panel → los rayos se pliegan, se apaga |
+| GEMINI | cancha de noche | modos que rotan: imagen (cuadrícula), audio (anillos con hueco), video (carriles) | GEMELOS: gemelo rosa con la MISMA vida, lazo que pica | se juntan → los 4 picos colapsan en una supernova |
+| CURSOR | laboratorio de computación | texto fantasma que sigue tu camino y explota ("Tab"), carriles diff rojo/verde | AGENT MODE: 3 mini cursores (reaparecen a los 8 s) | diff gigante `- cursor` / `+ jugador` → "Accept all" → se fragmenta |
+| SUPABASE | cuarto de servidores | laberinto de tablas (siempre con salida), filas que se deslizan, rayos realtime | ROW LEVEL SECURITY: anillo de escudo, solo el lado abierto recibe daño (por jugador) | `DROP TABLE boss;` → tablas que caen → "connection lost" → se apaga |
+
+Tiempo de pelea medido con un jugador promedio (0,8 de daño/s): 138–158 s.
+
+**Archivos.**
+- Modo y flujo: `autoload/game_state.gd` (`tech_session`, `is_tech`, `tech_reset`), `scripts/ui/title_screen.gd` (fila TECNOLOGÍA), `scripts/ui/player_select.gd`, `scripts/story/story_coliseum.gd` (duelo opcional, puerta a la expo).
+- Expo y datos: `scripts/tech/tech_hub.gd` + `scenes/tech/tech_hub.tscn`, `scripts/tech/tech_data.gd` (orden, nombres, colores, datos de la tarjeta), `scripts/tech/tech_facts_card.gd`.
+- Bosses: `scripts/tech/tech_boss.gd` (base) y `scripts/tech/boss_<kind>.gd` + `boss_<kind>_fx.gd`; registro en `scripts/combat/boss_arena.gd` (`BOSSES`, `ACCENT`, `TIPS`, `MUSIC_INTRO`, `_tech_victory`), `boss_hud.gd` (clase `Tech`, `phase_ticks()`), `boss_arena_fx.gd` (`FLOOR_FRAC`, `AMBIENT`, fondo caos desde la fase 2), `boss_sprites.gd` (`TECH_KINDS`).
+- Arte: `tools/slice_tech_sheets.py --kind <kind>` / `--logos` (ver `referencias_animacion/GUIA_BOSSES.md`). Música: `tools/tech_music.py` (`<kind>_p1/_p2/_win/_roar.ogg`, `assets/audio/tech_hub.ogg`).
+
+**Bots** (todos con `ztest/save_guard.gd`): `tech_mode_test` (modo, sesión, coliseo, expo), `tech_base_test` (base con un muñeco), `tech_<kind>_test` × 5 (cada boss, incluye tiempo de pelea y tope del HUD; `-- frames` saca JPG y `-- gif` cuadros para GIF), `tech_music_test`, `tech_video` (recorrido completo; video en `Claude outputs/tecnologia_recorrido.mp4`).
+
+**Cómo agregar un 6.º boss.**
+1. Arte en `_entregas_runway/tech/` con las mismas hojas (`base8`, `atk8`, `rage8`, `proj8`, `portraits3`, arenas) → agregar el kind en `tools/slice_tech_sheets.py` (`KINDS`, `STAND_H`, `ITEMS`) y recortar con `--kind`; el logo va en `tech_logos5.png` (ampliar la tira o recortar aparte).
+2. `scripts/tech/tech_data.gd`: entrada en `ORDER` e `INFO` (nombre, color, lugar, 3 datos). La expo crea el stand sola (revisar `SPACING` si no caben 6).
+3. `scripts/tech/boss_<kind>.gd` que extienda `tech_boss.gd` y sobrescriba `kind`, `overdrive_title`, `attacks`, `_do_attack` (usar `windup`/`release`), `_overdrive`, `_finale`, `frame_name`; los ayudantes con `spawn_helper` (se limpian solos).
+4. Registrar en `boss_arena.gd` (`BOSSES` con la tarjeta de título, `ACCENT`, `TIPS`, `MUSIC_INTRO`), `boss_arena_fx.gd` (`FLOOR_FRAC`, `AMBIENT`) y `boss_sprites.gd` (`TECH_KINDS`).
+5. Música: agregar el motivo en `tools/tech_music.py`. Bot: copiar `ztest/tech_supabase_test.gd` como base.
+
 ---
 
 ## 6. Trabajo en curso / siguiente paso
@@ -292,6 +327,10 @@ J ataque leve (combo) · K especial (cooldown) · L parry · Espacio ultimate (m
 ---
 
 ## 7. Bitácora
+
+### 2026-12-08 — Modo TECNOLOGÍA (casa abierta), rama `modo-tecnologia`
+- Modo de portada con sesión por visitante en memoria, duelo opcional con Sudo, expo con 5 stands y 5 bosses de IA (ChatGPT, Claude, Gemini, Cursor, Supabase) con base común, arte recortado, música propia, tarjeta de datos y tope bajo el HUD. Ver sección 5b.
+- Bots finales: tech_mode 53/53, tech_base 51/51, chatgpt 56/56, claude 54/54, gemini 54/54, cursor 52/52, supabase 53/53, tech_music 33/33, tech_video 26/26, story 26/26, leak 31/31, kp_final PASS, phishing 105/105. Video `Claude outputs/tecnologia_recorrido.mp4`.
 
 ### 2026-12-04 — Boss 2 de la Historia: PHISHING
 - Rama `boss-phishing`, plan de 9 tareas: recorte de hojas (62/62), registro y esqueleto, F1-F2 (tanque, ataques, inundación), señuelos y anzuelo, peceras/luz/encandilado, F3 WHALING y oscuridad, final dentro de la ballena con Sudo, encuentro en lab_bio. Arreglos en el camino: pez dentro de un tanque más grande, `water_mult` propio, oscuridad por debajo de los textos, icono de Sudo fuera del panel del jugador.
