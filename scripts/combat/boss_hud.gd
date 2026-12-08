@@ -9,11 +9,27 @@ const SyntaxFx := preload("res://scripts/combat/boss_syntax_fx.gd")
 const W := 680.0
 const H := 96.0
 ## Umbrales de cambio de fase (fracción de vida), los mismos de los bosses.
+## Cada HUD los da con phase_ticks(); los bosses de TECNOLOGÍA (un solo evento al 50 %) no tienen muescas.
 const PHASE_AT := [0.6, 0.3]
+
+
+## true para los bosses de TECNOLOGÍA (scripts/tech/tech_boss.gd).
+static func is_tech_boss(boss: Node) -> bool:
+	return boss != null and is_instance_valid(boss) and boss.has_method("overdrive_title")
+
+
+## Muescas de fase de la barra de un boss (las usa también la barra vieja de boss_arena.gd).
+static func ticks_for(boss: Node) -> Array:
+	return [] if is_tech_boss(boss) else PHASE_AT
 
 
 static func make(kind: String, boss: Node) -> Control:
 	var p: Base
+	if is_tech_boss(boss):
+		p = Tech.new()
+		p.boss = boss
+		p.position = Vector2((1280.0 - W) * 0.5, 6)
+		return p
 	match kind:
 		"bsod": p = Bsod.new()
 		"div0": p = Div0.new()
@@ -115,6 +131,12 @@ class Base extends Control:
 	var bar_label := "INTEGRIDAD"
 	var phase_names := ["Fase 1", "Fase 2", "Fase 3"]
 	var enraged_name := "FURIA"
+	## Rombos de fase del encabezado.
+	var phase_count := 3
+
+	## Muescas de cambio de fase en la barra (fracción de vida).
+	func phase_ticks() -> Array:
+		return PHASE_AT
 
 	func _ready() -> void:
 		size = Vector2(W, H)
@@ -201,14 +223,14 @@ class Base extends Control:
 			K.text(self, np + Vector2(-g, 0), title, 16, Color(1, 0.1, 0.2, 0.7), Color(0, 0, 0, 0))
 			K.text(self, np + Vector2(g, 0), title, 16, Color(0.1, 0.9, 1, 0.7), Color(0, 0, 0, 0))
 		K.text(self, np, title, 16, Color.WHITE)
-		var sub: String = phase_names[clampi(phase - 1, 0, 2)]
+		var sub: String = phase_names[clampi(phase - 1, 0, phase_names.size() - 1)]
 		if enraged():
 			sub = enraged_name
 		var sub_col := c_text if not enraged() else (Color(1, 0.3, 0.25) if fmod(t, 0.5) < 0.3 else Color(1, 0.8, 0.3))
 		var sub_out := Color(0, 0, 0, 0.9) if c_text.v > 0.5 or enraged() else Color(0, 0, 0, 0)
 		K.text(self, Vector2(tag.end.x + 10, r.position.y + 15), sub, 13, sub_col, sub_out)
 		# rombos de fase
-		for i in 3:
+		for i in phase_count:
 			var c := Vector2(r.end.x - 52 + i * 20, r.position.y + 10)
 			K.diamond(self, c, 7.0, Color(0, 0, 0, 0.7))
 			var lit := i < phase
@@ -250,7 +272,7 @@ class Base extends Control:
 		if flash > 0.0:
 			draw_rect(inner, Color(1, 1, 1, flash * 0.35))
 		# muescas de cambio de fase
-		for f in PHASE_AT:
+		for f in phase_ticks():
 			var x: float = inner.position.x + inner.size.x * float(f)
 			draw_rect(Rect2(x - 2, r.position.y, 4, r.size.y), c_dark)
 			draw_rect(Rect2(x - 1, r.position.y, 1, r.size.y), c_light)
@@ -1080,3 +1102,33 @@ class Phishing extends Base:
 		draw_rect(Rect2(wb.position.x + wb.size.x * 0.3 - 1, wb.position.y - 2, 2, wb.size.y + 4), Color(1, 0.8, 0.4))
 		draw_rect(wb, Color(0.7, 0.85, 0.95), false, 1.0)
 		K.text(self, Vector2(wx + 40, r.position.y + 29), ("-15 %% velocidad" if wl > 0.3 else "%d %%" % int(wl * 100.0)), 10, Color(1, 0.8, 0.5) if wl > 0.3 else Color(0.8, 0.9, 1.0), Color(0, 0, 0, 0))
+
+
+## TECNOLOGÍA: una sola barra, sin muescas; dos rombos (normal / overdrive) y el nombre del evento.
+class Tech extends Base:
+	func phase_ticks() -> Array:
+		return []
+
+	func _theme() -> void:
+		phase_count = 2
+		if not alive():
+			return
+		title = str(boss.call("display_name"))
+		phase_names = [str(boss.call("phase_title", 0)), str(boss.call("phase_title", 1))]
+		enraged_name = phase_names[1]
+		bar_label = "EN LÍNEA"
+		var a: Color = boss.call("accent")
+		c_accent = a.darkened(0.2)
+		c_light = a.lightened(0.2)
+		c_fill = a
+		c_fill_hi = a.lightened(0.45)
+		c_frame = Color(0.1, 0.11, 0.14)
+		c_back = Color(0.05, 0.05, 0.07)
+
+	func _mech(r: Rect2) -> void:
+		if not alive():
+			return
+		var over := phase >= 2
+		var msg := "¡%s!" % phase_names[1] if over else "Al 50 % algo cambia..."
+		var col := Color(1, 0.85, 0.4) if over and fmod(t, 0.5) < 0.3 else Color(1, 1, 1, 0.8)
+		K.text(self, r.position + Vector2(0, 21), msg, 13, col, Color(0, 0, 0, 0.6), HORIZONTAL_ALIGNMENT_CENTER, r.size.x)

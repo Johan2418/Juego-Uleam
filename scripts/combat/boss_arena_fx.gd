@@ -53,12 +53,15 @@ static func has_backdrop(kind: String) -> bool:
 
 
 ## Fondo pintado. En fase 3 cambia con un fundido a la versión destrozada.
+## (TECNOLOGÍA: caos_phase = 2, después del evento del 50 %; sin _caos se queda el normal.)
 class Backdrop extends Node2D:
 	var kind := ""
 	var arena: Rect2
+	var caos_phase := 3
 	var _a: Texture2D
 	var _b: Texture2D
 	var _mix := 0.0
+	var _going_caos := false
 
 	func _ready() -> void:
 		z_index = -10
@@ -68,8 +71,13 @@ class Backdrop extends Node2D:
 		if ResourceLoader.exists(caos):
 			_b = load(caos)
 
+	## true desde que empezó el fundido a la versión caos.
+	func caos_pending() -> bool:
+		return _going_caos
+
 	func set_phase(p: int) -> void:
-		if p >= 3 and _b != null and _mix < 1.0:
+		if p >= caos_phase and _b != null and _mix < 1.0 and not _going_caos:
+			_going_caos = true
 			var tw := create_tween()
 			tw.tween_method(func(v: float) -> void:
 				_mix = v

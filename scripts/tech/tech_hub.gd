@@ -183,7 +183,7 @@ func _challenge(kind: String) -> void:
 	Arena.story = false
 	Arena.return_scene = HUB_SCENE
 	last_kind = kind
-	if not Arena.BOSSES.has(kind):   # boss not built yet (Tasks 5-9)
+	if not Arena.has_boss(kind):   # boss not built yet (Tasks 5-9)
 		_ui.flash("%s  ·  PRÓXIMAMENTE" % TechData.boss_name(kind), TechData.accent(kind))
 		return
 	_going = true
