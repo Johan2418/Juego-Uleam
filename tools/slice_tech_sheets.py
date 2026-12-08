@@ -47,7 +47,7 @@ ARENA_SIZE = (1672, 941)
 PORTRAIT_SIZE = S.PORTRAIT_SIZE
 LOGO_SIZE = 128
 ## In-game height of base8 idle_0 (top of the head to the ground marker). One scale per kind.
-STAND_H = {"chatgpt": 236, "claude": 240, "gemini": 240, "cursor": 240}
+STAND_H = {"chatgpt": 236, "claude": 240, "gemini": 240, "cursor": 240, "supabase": 230}
 ## Kinds with no ground marker: the anchor is the centre of the main star (or the midpoint of the two twin
 ## stars) dropped by STAR_DROP sheet px, so every pose shares the same ground point.
 STAR_ANCHOR = {"gemini"}
@@ -66,6 +66,8 @@ ITEMS = {
                ("lead_marker", 64), ("ray_heavy", 130), ("farewell_panel", 220), ("paper_fragment", 34)],
     "cursor": [("ghost_tab", 60), ("ghost_burst", 50), ("diff_remove", 110), ("diff_add", 110),
                ("mini_cursor", 78), ("pointer", 90), ("accept_icon", 84), ("code_fragment", 64)],
+    "supabase": [("table_wall", 80), ("row_slide", 150), ("realtime_bolt", 64), ("shield_segment", 92),
+                 ("lock", 40), ("open_side", 70), ("table_fragment", 56), ("disconnect_spark", 44)],
     "gemini": [("image_tile", 56), ("audio_ring", 64), ("video_strip", 150), ("mode_image", 48),
                ("mode_audio", 48), ("mode_video", 48), ("twin_spark", 40), ("supernova", 90)],
 }
