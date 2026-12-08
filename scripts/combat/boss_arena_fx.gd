@@ -24,6 +24,7 @@ const FLOOR_FRAC := {
 	"sudo_caos": [0.072, 0.445, 0.928, 0.913],
 	"leak": [0.072, 0.19, 0.927, 0.91],
 	"phishing": [0.072, 0.19, 0.927, 0.91],
+	"chatgpt": [0.13, 0.34, 0.87, 0.95],
 }
 
 ## Ambiente de cada boss:
@@ -41,6 +42,7 @@ const AMBIENT := {
 	"sudo": {"mote": Color(0.55, 1.0, 0.75, 0.6), "move": "drift", "count": [10, 20, 40], "tint": [Color(0.96, 0.94, 1.0), Color(0.85, 0.85, 1.0)], "vig": Color(0.35, 0.2, 0.9)},
 	"leak": {"mote": Color(0.85, 0.9, 1.0, 0.6), "move": "down", "count": [10, 20, 36], "tint": [Color(0.94, 0.96, 1.0), Color(0.85, 0.88, 0.98)], "vig": Color(0.45, 0.5, 0.6)},
 	"phishing": {"mote": Color(0.55, 0.95, 1.0, 0.55), "move": "up", "count": [10, 22, 40], "tint": [Color(0.86, 0.95, 1.0), Color(0.55, 0.65, 0.85)], "vig": Color(0.05, 0.25, 0.45)},
+	"chatgpt": {"mote": Color(0.6, 1.0, 0.8, 0.55), "move": "drift", "count": [8, 22, 22], "tint": [Color(0.92, 1.0, 0.95), Color(0.92, 1.0, 0.95)], "vig": Color(0.05, 0.55, 0.4)},
 }
 
 

@@ -8,6 +8,10 @@ extends CharacterBody2D
 ## Each boss: extends "res://scripts/tech/tech_boss.gd" and overrides the hooks below. No class_name.
 ##   kind(), attacks(phase), _do_attack(name) (await-able), _overdrive() (await-able cinematic),
 ##   _finale() (await-able, unique per boss), _cleanup() (call super), target() (nearest living player).
+## Body animation (shared, procedural, layered on the sprite frames): idle bob + sway, tilt toward the
+## movement, squash & stretch, recoil + shake on hits, a glow on the head while charging, afterimages and
+## puffs on dashes, and eased repositioning between attacks (glide or dash). Attacks use
+## windup() -> release() -> recover; heavy releases call screen_shake().
 
 signal hp_changed(hp: int, max_hp: int)
 signal phase_changed(phase: int, title: String)
@@ -17,6 +21,7 @@ signal intro_finished
 signal defeated
 
 const GameFeel := preload("res://scripts/combat/game_feel.gd")
+const Epic := preload("res://scripts/combat/epic_fx.gd")
 const CoopBoss := preload("res://scripts/combat/coop_boss.gd")
 const BossFx := preload("res://scripts/combat/boss_fx.gd")
 const Spr := preload("res://scripts/combat/boss_sprites.gd")
@@ -55,6 +60,24 @@ var _cd: float = 1.0
 var _t: float = 0.0
 var _helpers: Array = []
 var _locked_players: Array = []
+
+# --- body animation (read by Rig) ---
+var squash: Vector2 = Vector2.ONE
+var recoil: Vector2 = Vector2.ZERO
+var shake: float = 0.0
+## 0..1: charge glow on the head (anticipation tell).
+var glow: float = 0.0
+## true while dashing: afterimages + puffs.
+var moving_fast: bool = false
+## Moves done by reposition() (bots read it).
+var moves: int = 0
+## Bots: true = the AI never starts an attack on its own (scripted start_attack still works).
+var hold_attacks: bool = false
+var _move_tw: Tween
+var _sq_tw: Tween
+var _ghost_t: float = 0.0
+var _last_pos: Vector2 = Vector2.ZERO
+var _vx: float = 0.0
 
 
 # --- Hooks (override in each boss) -------------------------------------------------
@@ -100,6 +123,16 @@ func _cleanup() -> void:
 				(h as Node).remove_from_group("tech_helper")
 	_helpers.clear()
 	_lock_players(false)
+
+
+## Where the anticipation glow sits, relative to the feet anchor.
+func head_point() -> Vector2:
+	return Vector2(0, -190)
+
+
+## Puff while moving fast (tokens, bubbles, sparks...). Override per boss.
+func _move_puff(_at: Vector2) -> void:
+	pass
 
 
 ## Pose drawn by the rig: Spr.tex("boss_<kind>_" + frame_name()). Bosses override it per state.
@@ -167,6 +200,7 @@ func set_player(p: CharacterBody2D) -> void:
 ## Adds a node the boss owns (clone, twin, mini cursor...) next to it; _cleanup() frees it.
 func spawn_helper(n: Node2D, at: Vector2) -> Node2D:
 	n.add_to_group("tech_helper")
+	n.position = at - (get_parent() as Node2D).global_position   # placed before _ready runs
 	get_parent().add_child(n)
 	n.global_position = at
 	_helpers.append(n)
@@ -203,6 +237,10 @@ func pause_ai() -> void:
 func _interrupt() -> void:
 	_tok += 1
 	velocity = Vector2.ZERO
+	if _move_tw and _move_tw.is_valid():
+		_move_tw.kill()
+	moving_fast = false
+	glow = 0.0
 
 
 func _physics_process(delta: float) -> void:
@@ -211,7 +249,7 @@ func _physics_process(delta: float) -> void:
 		"idle":
 			_ai_move(delta)
 			_cd -= delta
-			if _cd <= 0.0:
+			if _cd <= 0.0 and not _moving() and not hold_attacks:
 				var list := attacks(phase)
 				if list.is_empty():
 					_cd = 1.0
@@ -221,16 +259,135 @@ func _physics_process(delta: float) -> void:
 			velocity = Vector2.ZERO
 
 
-## Default movement: drifts toward the target, keeping some distance.
+## Idle movement between repositions: none by default (the body bobs in the rig); bosses may override.
 func _ai_move(_delta: float) -> void:
-	var tg := target()
-	if tg == null:
+	pass
+
+
+func _process(delta: float) -> void:
+	# horizontal speed for the tilt (tweens move the body without velocity)
+	var dx := (global_position.x - _last_pos.x) / maxf(delta, 0.0001)
+	_last_pos = global_position
+	_vx = lerpf(_vx, dx, minf(1.0, delta * 10.0))
+	shake = maxf(0.0, shake - delta * 30.0)
+	if rig:
+		var bob := Vector2(sin(_t * 1.15) * 5.0 + sin(_t * 0.43) * 3.0, sin(_t * 2.3) * 6.0 - 5.0)
+		if state == "dead":
+			bob = Vector2.ZERO
+		var jit := Vector2(randf_range(-shake, shake), randf_range(-shake, shake) * 0.6) if shake > 0.0 else Vector2.ZERO
+		rig.position = bob + recoil + jit
+		rig.rotation = lerpf(rig.rotation, clampf(_vx / 900.0, -0.16, 0.16), minf(1.0, delta * 8.0))
+		rig.scale = squash
+	if moving_fast:
+		_ghost_t -= delta
+		if _ghost_t <= 0.0:
+			_ghost_t = 0.05
+			_afterimage()
+			_move_puff(global_position + Vector2(randf_range(-30, 30), -20))
+
+
+func _moving() -> bool:
+	return _move_tw != null and _move_tw.is_valid() and _move_tw.is_running()
+
+
+## Squash & stretch pulse: to `to` in `t_in`, back to 1 in `t_out`.
+func pulse_squash(to: Vector2, t_in: float = 0.08, t_out: float = 0.3) -> void:
+	if _sq_tw and _sq_tw.is_valid():
+		_sq_tw.kill()
+	_sq_tw = create_tween()
+	_sq_tw.tween_property(self, "squash", to, t_in).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_sq_tw.tween_property(self, "squash", Vector2.ONE, t_out).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
+
+
+## Anticipation: pulls back (squash), charges the head glow. Returns false if the attack was cancelled.
+func windup(time: float) -> bool:
+	var tok := _tok
+	if _sq_tw and _sq_tw.is_valid():
+		_sq_tw.kill()
+	_sq_tw = create_tween()
+	_sq_tw.tween_property(self, "squash", Vector2(1.12, 0.88), time * 0.7).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	create_tween().tween_property(self, "glow", 1.0, time).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	create_tween().tween_property(self, "recoil", Vector2(0, 8), time).set_trans(Tween.TRANS_SINE)
+	await get_tree().create_timer(time, false).timeout
+	return tok == _tok and is_inside_tree() and state == "attack"
+
+
+## Release: stretch, glow off, recoil back; heavy = light screen shake.
+func release(heavy: bool = false) -> void:
+	pulse_squash(Vector2(0.86, 1.18), 0.06, 0.35)
+	create_tween().tween_property(self, "glow", 0.0, 0.25)
+	create_tween().tween_property(self, "recoil", Vector2.ZERO, 0.2).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	if heavy:
+		screen_shake(5.0, 0.22)
+
+
+## Light screen shake (camera offset), readable.
+func screen_shake(strength: float, time: float) -> void:
+	if not is_inside_tree():
 		return
-	var to := tg.global_position + Vector2(0, -180) - global_position
-	velocity = to.normalized() * move_speed if to.length() > 30.0 else Vector2.ZERO
-	move_and_slide()
-	global_position.x = clampf(global_position.x, arena_rect.position.x + 90.0, arena_rect.end.x - 90.0)
-	global_position.y = clampf(global_position.y, arena_rect.position.y + 220.0, arena_rect.end.y - 40.0)
+	for c in Epic.cams(get_tree()):
+		var cam: Camera2D = c
+		var tw := cam.create_tween()
+		var n := maxi(3, int(time / 0.035))
+		for i in n:
+			var k := strength * (1.0 - float(i) / n)
+			tw.tween_property(cam, "offset", Vector2(randf_range(-k, k), randf_range(-k, k)), 0.035)
+		tw.tween_property(cam, "offset", Vector2.ZERO, 0.04)
+
+
+## Ghost of the current pose (dashes, shuffles).
+func _afterimage() -> void:
+	if rig == null or not is_inside_tree():
+		return
+	var g := Ghost.new()
+	g.tex = Spr.tex("boss_%s_%s" % [kind(), frame_name()])
+	g.col = accent()
+	g.scale = rig.scale
+	g.rotation = rig.rotation
+	get_parent().add_child(g)
+	g.global_position = global_position + rig.position
+
+
+## A spot on the open floor to move to: around the target, at a fighting distance, never a tiny step.
+func pick_spot() -> Vector2:
+	var tg := target()
+	var center := tg.global_position if tg else arena_rect.get_center()
+	var best := global_position
+	for i in 12:
+		var a := randf_range(PI * 1.1, PI * 1.9)   # above the target (the boss faces down the arena)
+		var p := center + Vector2.RIGHT.rotated(a) * randf_range(190.0, 290.0)
+		p.x = clampf(p.x, arena_rect.position.x + 110.0, arena_rect.end.x - 110.0)
+		p.y = clampf(p.y, arena_rect.position.y + 230.0, arena_rect.end.y - 160.0)
+		if p.distance_to(global_position) >= 130.0:
+			return p
+		best = p
+	return best
+
+
+## Moves with an eased tween: a glide, or a quick dash with afterimages and a landing squash.
+func reposition(dash: bool = false, to: Vector2 = Vector2.INF) -> void:
+	if to == Vector2.INF:
+		to = pick_spot()
+	if _move_tw and _move_tw.is_valid():
+		_move_tw.kill()
+	moves += 1
+	var dist := global_position.distance_to(to)
+	_move_tw = create_tween()
+	if dash:
+		moving_fast = true
+		pulse_squash(Vector2(1.15, 0.85), 0.06, 0.1)
+		_move_tw.tween_property(self, "global_position", to, clampf(dist / 900.0, 0.18, 0.32)).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+		_move_tw.tween_callback(func() -> void:
+			moving_fast = false
+			pulse_squash(Vector2(1.22, 0.8), 0.05, 0.4))
+	else:
+		_move_tw.tween_property(self, "global_position", to, clampf(dist / 260.0, 0.45, 1.0)).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+
+
+## Called when an attack ends: short recovery, then a new spot (glide, sometimes a dash).
+func _after_attack() -> void:
+	pulse_squash(Vector2(1.06, 0.94), 0.1, 0.3)
+	reposition(randf() < 0.35)
 
 
 func start_attack(pick: String) -> void:
@@ -239,6 +396,9 @@ func start_attack(pick: String) -> void:
 	var tg := target()
 	if tg:
 		player = tg
+	if _move_tw and _move_tw.is_valid():
+		_move_tw.kill()
+	moving_fast = false
 	_tok += 1
 	var tok := _tok
 	state = "attack"
@@ -246,6 +406,7 @@ func start_attack(pick: String) -> void:
 	if tok == _tok and state == "attack" and is_inside_tree():
 		state = "idle"
 		_cd = float(attack_gap[clampi(phase - 1, 0, attack_gap.size() - 1)])
+		_after_attack()
 
 
 ## Nearest living player (co-op: never a downed one).
@@ -290,6 +451,12 @@ func _hit_fx(dmg: int, from: Vector2) -> void:
 	toward = Vector2.DOWN if toward.length() < 0.01 else toward.normalized()
 	GameFeel.flash(rig, 0.1, Color(1.0, 0.95, 0.9))
 	GameFeel.hit_stop(get_tree(), 0.03 + 0.02 * mini(dmg, 3))
+	# recoil away from the hit + a quick shake; finishers/specials (>= 3) hit harder
+	var big := dmg >= 3
+	recoil = -toward * (22.0 if big else 9.0)
+	create_tween().tween_property(self, "recoil", Vector2.ZERO, 0.3 if big else 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	shake = maxf(shake, 7.0 if big else 3.5)
+	pulse_squash(Vector2(0.9, 1.1) if big else Vector2(0.95, 1.05), 0.05, 0.25)
 	var num := BossFx.DmgNumber.new()
 	num.text = str(dmg)
 	get_parent().add_child(num)
@@ -377,9 +544,17 @@ class Rig extends Node2D:
 		var k: String = boss.call("kind")
 		var t: float = boss.get("_t")
 		var tex: Texture2D = Spr.tex("boss_%s_%s" % [k, str(boss.call("frame_name"))])
+		var g: float = boss.get("glow")
+		if g > 0.01:
+			var hp2: Vector2 = boss.call("head_point")
+			var col2: Color = boss.call("accent")
+			draw_circle(hp2, 46.0 + 8.0 * sin(t * 20.0), Color(col2.lightened(0.4), 0.35 * g))
+			draw_circle(hp2, 30.0, Color(1, 1, 1, 0.3 * g))
 		if tex:
 			# tech poses carry their ground anchor at the image centre (tools/slice_tech_sheets.py)
 			Spr.draw_centered(self, tex, Vector2.ZERO, bool(boss.get("flip")))
+			if boss.has_method("draw_overlay"):
+				boss.call("draw_overlay", self)
 			return
 		var col: Color = boss.call("accent")
 		var c := Vector2(0, -110 + sin(t * 2.0) * 4.0)
@@ -389,3 +564,26 @@ class Rig extends Node2D:
 		draw_arc(c, 70, 0, TAU, 48, col, 6.0)
 		var nm: String = boss.call("display_name")
 		St.title(self, c + Vector2(0, 26), nm.substr(0, 1), 72, col, Color(0.05, 0.03, 0.1), HORIZONTAL_ALIGNMENT_CENTER, 140, 0.0)
+		if boss.has_method("draw_overlay"):
+			boss.call("draw_overlay", self)
+
+
+## Fading copy of a pose (dash afterimage).
+class Ghost extends Node2D:
+	var tex: Texture2D
+	var col := Color.WHITE
+	var life := 0.3
+	var _t := 0.0
+
+	func _process(delta: float) -> void:
+		_t += delta
+		if _t >= life:
+			queue_free()
+			return
+		queue_redraw()
+
+	func _draw() -> void:
+		if tex == null:
+			return
+		var a := 0.45 * (1.0 - _t / life)
+		draw_texture(tex, -tex.get_size() * 0.5, Color(col.lightened(0.5), a))

@@ -16,6 +16,7 @@ const ACCENT := {
 	"syntax": Color(0.45, 0.9, 0.55), "stack": Color(1.0, 0.6, 0.15), "judge": Color(0.9, 0.3, 0.3),
 	"tex": Color(1.0, 0.3, 1.0), "kp": Color(1.0, 0.65, 0.2), "sudo": Color(0.3, 0.9, 0.6),
 	"leak": Color(0.8, 0.86, 0.95), "phishing": Color("4fe3f0"),
+	"chatgpt": Color("10a37f"),
 }
 ## Multijugador: segundos que el compañero tiene que quedarse al lado para levantar a un caído.
 const REVIVE_TIME := 2.0
@@ -102,6 +103,14 @@ const BOSSES := {
 		## los nombres de las fases (PHISHING, SPEAR PHISHING, WHALING) los da boss_phishing.gd phase_title().
 		"title": ["> ALERTA: PHISHING", "La luz que miente", "Ciencias del Mar · Lab. de biología marina"],
 		"win": "> ENLACE BLOQUEADO",
+		"floor": "lab",
+	},
+	## TECNOLOGÍA (casa abierta): se pelea desde la expo (scripts/tech/tech_hub.gd).
+	"chatgpt": {
+		"script": "res://scripts/tech/boss_chatgpt.gd",
+		"name": "CHATGPT",
+		"title": ["> CONECTANDO: CHATGPT", "¿En qué puedo ayudarte hoy?", "ULEAM · Biblioteca"],
+		"win": "> RESPUESTA REGENERADA",
 		"floor": "lab",
 	},
 }
@@ -876,6 +885,7 @@ const TIPS := {
 	"sudo": "aprende sus tres fases; en el ASTRA, el QTE no perdona.",
 	"leak": "golpea un extintor de CO2 cuando esté cerca: congelado recibe doble daño y, si le pegas fuerte, se hace añicos. Pisa sus gotas antes de que vuelvan a él.",
 	"phishing": "desconfía de lo que titila raro o tiene la sombra de un anzuelo debajo. Golpea una pecera: la luz deshace los señuelos y lo encandila.",
+	"chatgpt": "las burbujas te siguen pero son lentas: rueda o corre. En el muro busca el hueco (la flecha verde). Al alucinar, el de verdad tiene el cursor parpadeando.",
 }
 
 
