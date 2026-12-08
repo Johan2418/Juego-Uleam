@@ -27,6 +27,7 @@ const FLOOR_FRAC := {
 	"chatgpt": [0.13, 0.34, 0.87, 0.95],
 	"claude": [0.1, 0.38, 0.9, 0.86],
 	"gemini": [0.11, 0.28, 0.89, 0.86],
+	"cursor": [0.16, 0.42, 0.84, 0.92],
 }
 
 ## Ambiente de cada boss:
@@ -47,6 +48,7 @@ const AMBIENT := {
 	"chatgpt": {"mote": Color(0.6, 1.0, 0.8, 0.55), "move": "drift", "count": [8, 22, 22], "tint": [Color(0.92, 1.0, 0.95), Color(0.92, 1.0, 0.95)], "vig": Color(0.05, 0.55, 0.4)},
 	"claude": {"mote": Color(1.0, 0.75, 0.5, 0.6), "move": "up", "count": [10, 24, 24], "tint": [Color(1.0, 0.95, 0.9), Color(1.0, 0.95, 0.9)], "vig": Color(0.75, 0.35, 0.15)},
 	"gemini": {"mote": Color(0.75, 0.7, 1.0, 0.6), "move": "drift", "count": [12, 26, 26], "tint": [Color(0.95, 0.94, 1.0), Color(0.95, 0.94, 1.0)], "vig": Color(0.45, 0.25, 0.85)},
+	"cursor": {"mote": Color(0.85, 0.9, 1.0, 0.5), "move": "glitch", "count": [8, 20, 20], "tint": [Color(0.95, 0.97, 1.0), Color(0.95, 0.97, 1.0)], "vig": Color(0.2, 0.35, 0.7)},
 }
 
 

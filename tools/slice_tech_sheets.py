@@ -47,7 +47,7 @@ ARENA_SIZE = (1672, 941)
 PORTRAIT_SIZE = S.PORTRAIT_SIZE
 LOGO_SIZE = 128
 ## In-game height of base8 idle_0 (top of the head to the ground marker). One scale per kind.
-STAND_H = {"chatgpt": 236, "claude": 240, "gemini": 240}
+STAND_H = {"chatgpt": 236, "claude": 240, "gemini": 240, "cursor": 240}
 ## Kinds with no ground marker: the anchor is the centre of the main star (or the midpoint of the two twin
 ## stars) dropped by STAR_DROP sheet px, so every pose shares the same ground point.
 STAR_ANCHOR = {"gemini"}
@@ -64,10 +64,16 @@ ITEMS = {
                 ("clone_glitch", 200), ("cursor_blink", 26), ("error_box", 150), ("spark", 28)],
     "claude": [("fan_ray", 90), ("artifact", 120), ("artifact_shadow", 130), ("thinking", 74),
                ("lead_marker", 64), ("ray_heavy", 130), ("farewell_panel", 220), ("paper_fragment", 34)],
+    "cursor": [("ghost_tab", 60), ("ghost_burst", 50), ("diff_remove", 110), ("diff_add", 110),
+               ("mini_cursor", 78), ("pointer", 90), ("accept_icon", 84), ("code_fragment", 64)],
     "gemini": [("image_tile", 56), ("audio_ring", 64), ("video_strip", 150), ("mode_image", 48),
                ("mode_audio", 48), ("mode_video", 48), ("twin_spark", 40), ("supernova", 90)],
 }
 PORTRAITS = ["neutral", "angry", "hurt"]
+## Items drawn feet-down in game: their own ground marker is removed like a pose's.
+ANCHORED_ITEMS = {"clone_glitch", "mini_cursor"}
+NEAREST_MARKER = {"cursor"}
+_nearest = False
 ## Kinds with no green of their own: the dark outline ring blended with the mint gets its green pulled
 ## down (2 px band next to the background). Not for green bosses (chatgpt, supabase).
 RING_DESPILL = {"claude", "gemini"}
@@ -153,6 +159,7 @@ def _anchor(m: np.ndarray) -> tuple[float, float, np.ndarray]:
         return x0 + cx, y0 + cy + STAR_DROP, m
     body = int(areas.argmax())
     body_bottom = np.nonzero((lab == body).any(axis=1))[0].max()
+    body_cx = float(np.nonzero(lab == body)[1].mean())
     best = None
     for i in range(1, n + 1):
         if not 60 <= areas[i] <= 420:
@@ -164,8 +171,11 @@ def _anchor(m: np.ndarray) -> tuple[float, float, np.ndarray]:
             continue
         if ys.min() < body_bottom - 40:
             continue
-        if best is None or ys.max() > best[1]:
-            best = (xs.mean(), ys.max(), i)
+        # NEAREST_MARKER kinds: the marker closest to the bottom centre of the body (cursor's overdrive cells
+        # have mini agents below it, each with its own marker); the others keep the lowest one
+        d = abs(xs.mean() - body_cx) + abs(ys.min() - body_bottom) if _nearest else -float(ys.max())
+        if best is None or d < best[3]:
+            best = (xs.mean(), ys.max(), i, d)
     if best is not None:
         out = m.copy()
         out[y0:y1, x0:x1] &= lab != best[2]
@@ -252,7 +262,7 @@ def slice_items(src: Path, kind: str) -> None:
         if not m.any():
             print("  empty proj8", i)
             continue
-        if name == "clone_glitch":
+        if name in ANCHORED_ITEMS:
             _ax, _ay, m = _anchor(m)
         box = S.main_box(m)
         side = max(box[2] - box[0], box[3] - box[1])
@@ -413,6 +423,7 @@ if __name__ == "__main__":
         if args.kind:
             _despill = args.kind in RING_DESPILL
             _star = args.kind in STAR_ANCHOR
+            _nearest = args.kind in NEAREST_MARKER
             for d in (BOSS_OUT / args.kind, PORTRAIT_OUT, ARENA_OUT):
                 d.mkdir(parents=True, exist_ok=True)
             slice_poses(args.src, args.kind)
