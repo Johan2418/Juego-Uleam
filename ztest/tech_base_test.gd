@@ -170,6 +170,11 @@ func test_overdrive_not_skipped_and_locked() -> void:
 	_check("locked_during_overdrive: player input locked", not p.is_physics_processing())
 	boss.call("debug_next_phase")
 	_check("locked_during_overdrive: F2 ignored", _phase_events == 1 and str(boss.get("state")) == "overdrive")
+	# the boss may first glide below the HUD (tech_boss _stage_for) before the cinematic spawns it
+	var tw := 0.0
+	while _helpers() == 0 and tw < 1.5:
+		await get_tree().create_timer(0.05).timeout
+		tw += 0.05
 	_check("overdrive: helper spawned", _helpers() == 1)
 
 
