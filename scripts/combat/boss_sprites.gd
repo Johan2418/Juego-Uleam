@@ -15,6 +15,10 @@ const DIR_KP := "res://assets/sprites/bosses/kp/"
 const DIR_SUDO := "res://assets/sprites/bosses/sudo/"
 const DIR_LEAK := "res://assets/sprites/bosses/leak/"
 const DIR_PHISHING := "res://assets/sprites/bosses/phishing/"
+## TECNOLOGÍA (tools/slice_tech_sheets.py): "boss_<kind>_*" en bosses/<kind>/. Sus poses traen el punto de
+## apoyo en el CENTRO de la imagen (dibujar con draw_centered en los pies).
+const TECH_KINDS := ["chatgpt", "claude", "gemini", "cursor", "supabase"]
+const DIR_TECH := "res://assets/sprites/bosses/%s/"
 
 static var _cache: Dictionary = {}
 static var _pivots: Dictionary = {}
@@ -44,6 +48,11 @@ static func tex(name: String) -> Texture2D:
 		dir = DIR_LEAK
 	elif name.begins_with("boss_phishing"):
 		dir = DIR_PHISHING
+	else:
+		for k in TECH_KINDS:
+			if name.begins_with("boss_%s_" % k):
+				dir = DIR_TECH % k
+				break
 	var path := dir + name + ".png"
 	var t: Texture2D = load(path) if ResourceLoader.exists(path) else null
 	_cache[name] = t

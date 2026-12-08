@@ -34,10 +34,14 @@ var training_done: bool = false
 ##   "story"      Historia: tutorial de Sudo -> pelea contra Sudo -> la historia sigue (se desbloquea al avanzar).
 ##   "story_open" Historia abierta: la misma historia con todo desbloqueado.
 ##   "lost_stars" Estrellas perdidas: los 9 bosses de siempre (entrenamiento -> Salón de las Facultades).
+##   "tecnologia" Tecnología (casa abierta): tutorial de Sudo -> expo con 5 bosses de IA. Progreso por visitante, solo en memoria.
 var mode: String = "lost_stars"
-const MODE_NAMES := {"story": "HISTORIA", "story_open": "HISTORIA ABIERTA", "lost_stars": "ESTRELLAS PERDIDAS"}
+const MODE_NAMES := {"story": "HISTORIA", "story_open": "HISTORIA ABIERTA", "lost_stars": "ESTRELLAS PERDIDAS", "tecnologia": "TECNOLOGÍA"}
 ## Progreso de la historia por modo: "story"/"story_open" -> {"tutorial_done": bool, "sudo_beaten": bool, "sudo_talks": int}
 var story: Dictionary = {}
+## Sesión del visitante en TECNOLOGÍA (tutorial, duelo con Sudo, stands vencidos). Nunca se guarda en disco;
+## story_get/story_set la usan cuando mode == "tecnologia". Se borra al elegir el modo en la portada.
+var tech_session: Dictionary = {}
 
 
 func _ready() -> void:
@@ -143,6 +147,8 @@ func record_victory(kind: String, rank: String, secs: int) -> void:
 
 
 func save_progress() -> void:
+	if is_tech():   # TECNOLOGÍA (casa abierta) nunca toca user://progress.cfg
+		return
 	var cfg := ConfigFile.new()
 	for k in bosses_defeated.keys():
 		var d: Dictionary = bosses_defeated[k]
@@ -232,13 +238,28 @@ func all_unlocked() -> bool:
 	return mode == "story_open"
 
 
-## Valor guardado de la historia del modo actual.
+## Modo TECNOLOGÍA (casa abierta).
+func is_tech() -> bool:
+	return mode == "tecnologia"
+
+
+## Nuevo visitante: TECNOLOGÍA empieza de cero (tutorial, duelo y stands).
+func tech_reset() -> void:
+	tech_session = {}
+
+
+## Valor guardado de la historia del modo actual (en TECNOLOGÍA, la sesión en memoria).
 func story_get(key: String, default: Variant = false) -> Variant:
+	if is_tech():
+		return tech_session.get(key, default)
 	var st: Dictionary = story.get(mode, {})
 	return st.get(key, default)
 
 
 func story_set(key: String, value: Variant) -> void:
+	if is_tech():
+		tech_session[key] = value   # nunca toca user://progress.cfg
+		return
 	if not is_story():
 		return
 	if not story.has(mode):

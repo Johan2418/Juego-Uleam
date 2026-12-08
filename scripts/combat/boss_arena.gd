@@ -16,6 +16,7 @@ const ACCENT := {
 	"syntax": Color(0.45, 0.9, 0.55), "stack": Color(1.0, 0.6, 0.15), "judge": Color(0.9, 0.3, 0.3),
 	"tex": Color(1.0, 0.3, 1.0), "kp": Color(1.0, 0.65, 0.2), "sudo": Color(0.3, 0.9, 0.6),
 	"leak": Color(0.8, 0.86, 0.95), "phishing": Color("4fe3f0"),
+	"chatgpt": Color("10a37f"), "claude": Color("d97757"), "gemini": Color("4285f4"), "cursor": Color("e0e0e0"), "supabase": Color("3ecf8e"),
 }
 ## Multijugador: segundos que el compañero tiene que quedarse al lado para levantar a un caído.
 const REVIVE_TIME := 2.0
@@ -104,10 +105,66 @@ const BOSSES := {
 		"win": "> ENLACE BLOQUEADO",
 		"floor": "lab",
 	},
+	## TECNOLOGÍA (casa abierta): se pelea desde la expo (scripts/tech/tech_hub.gd).
+	"chatgpt": {
+		"script": "res://scripts/tech/boss_chatgpt.gd",
+		"name": "CHATGPT",
+		"title": ["> CONECTANDO: CHATGPT", "¿En qué puedo ayudarte hoy?", "ULEAM · Biblioteca"],
+		"win": "> RESPUESTA REGENERADA",
+		"floor": "lab",
+	},
+	"claude": {
+		"script": "res://scripts/tech/boss_claude.gd",
+		"name": "CLAUDE",
+		"title": ["> CONECTANDO: CLAUDE", "Pensemos esto paso a paso.", "ULEAM · Plaza central"],
+		"win": "> CONVERSACIÓN CERRADA",
+		"floor": "lab",
+	},
+	"gemini": {
+		"script": "res://scripts/tech/boss_gemini.gd",
+		"name": "GEMINI",
+		"title": ["> CONECTANDO: GEMINI", "Texto, imagen, audio y video.", "ULEAM · Cancha"],
+		"win": "> MODELO DESCONECTADO",
+		"floor": "lab",
+	},
+	"cursor": {
+		"script": "res://scripts/tech/boss_cursor.gd",
+		"name": "CURSOR",
+		"title": ["> CONECTANDO: CURSOR", "Tab, Tab, Tab…", "ULEAM · Laboratorio de computación"],
+		"win": "> CAMBIOS ACEPTADOS",
+		"floor": "lab",
+	},
+	"supabase": {
+		"script": "res://scripts/tech/boss_supabase.gd",
+		"name": "SUPABASE",
+		"title": ["> CONECTANDO: SUPABASE", "Postgres con superpoderes.", "ULEAM · Cuarto de servidores"],
+		"win": "> CONEXIÓN CERRADA",
+		"floor": "lab",
+	},
 }
 
 ## Boss de esta arena ("deadbeef", "bsod", "div0", "syntax", "stack", "judge", "tex", "kp" o "sudo").
 static var boss_kind: String = "deadbeef"
+## Bosses que solo registran los bots (p. ej. ztest/tech_dummy_boss.gd), con la misma forma que BOSSES.
+static var test_bosses: Dictionary = {}
+
+
+## Datos del boss `kind` (BOSSES o los registrados por un bot).
+static func boss_cfg(kind: String) -> Dictionary:
+	return test_bosses.get(kind, BOSSES.get(kind, BOSSES["deadbeef"]))
+
+
+static func has_boss(kind: String) -> bool:
+	return BOSSES.has(kind) or test_bosses.has(kind)
+
+
+func _cfg() -> Dictionary:
+	return boss_cfg(boss_kind)
+
+
+## true si el boss de esta arena es de TECNOLOGÍA (scripts/tech/tech_boss.gd).
+func _is_tech_boss() -> bool:
+	return BossHud.is_tech_boss(boss)
 
 ## Al salir (Esc, o tras ganar/perder) se vuelve al Salón de las Facultades.
 const CAMPUS_SCENE := "res://scenes/combat/boss_hall.tscn"
@@ -115,7 +172,8 @@ const ARENA := Rect2(-520, -330, 1040, 660)
 ## Música de cada boss: <boss>_p1/_p2/_p3 (una por fase, cada vez más intensa), _win al vencerlo y lose.ogg al perder.
 ## Generada por tools/boss_music.py. La fase 1 trae una intro de 2 compases y hace loop desde aquí (segundos).
 const MUSIC_DIR := "res://assets/audio/bosses/"
-const MUSIC_INTRO := {"deadbeef": 3.2, "bsod": 4.0, "div0": 3.75, "syntax": 3.8095, "stack": 3.3333, "judge": 4.0678, "tex": 2.4, "kp": 3.2877, "sudo": 3.4783, "leak": 3.3333, "phishing": 4.8}
+const MUSIC_INTRO := {"deadbeef": 3.2, "bsod": 4.0, "div0": 3.75, "syntax": 3.8095, "stack": 3.3333, "judge": 4.0678, "tex": 2.4, "kp": 3.2877, "sudo": 3.4783, "leak": 3.3333, "phishing": 4.8,
+	"chatgpt": 3.8709, "claude": 5.0, "gemini": 4.0678, "cursor": 3.6363, "supabase": 4.6154}
 const MUSIC_DB := -6.0
 const WALL := 40.0
 
@@ -166,7 +224,7 @@ var _vignette: CanvasLayer
 
 func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	var cfg: Dictionary = BOSSES.get(boss_kind, BOSSES["deadbeef"])
+	var cfg: Dictionary = _cfg()
 	# fondo pintado (GROKBOT_ARENAS.md) o, si todavía no está, el piso dibujado por código
 	if ArenaFx.has_backdrop(boss_kind):
 		_backdrop = ArenaFx.Backdrop.new()
@@ -213,6 +271,9 @@ func _ready() -> void:
 	_build_hud()
 	# barra del boss con la forma de su mecánica (boss_hud.gd); reemplaza los paneles viejos de cada boss
 	_boss_hud = BossHud.make(boss_kind, boss)
+	# TECNOLOGÍA: el fondo caos llega con el evento del 50 % (fase 2)
+	if _backdrop and _is_tech_boss():
+		_backdrop.set("caos_phase", 2)
 	_boss_hud.visible = false
 	_hud_layer.add_child(_boss_hud)
 	boss.connect("hp_changed", _on_boss_hp)
@@ -308,7 +369,7 @@ func _build_hud() -> void:
 	var row := HBoxContainer.new()
 	_bar_box.add_child(row)
 	var name_label := Label.new()
-	name_label.text = BOSSES[boss_kind]["name"]
+	name_label.text = _cfg()["name"]
 	name_label.add_theme_font_size_override("font_size", 20)
 	name_label.add_theme_color_override("font_color", Color(1, 0.45, 0.35))
 	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -339,7 +400,7 @@ func _build_hud() -> void:
 	_bar.add_theme_stylebox_override("background", StyleBoxEmpty.new())
 	stack.add_child(_bar)
 	# marcas de cambio de fase
-	for f in [0.6, 0.3]:
+	for f in BossHud.ticks_for(boss):
 		var tick := ColorRect.new()
 		tick.color = Color(0, 0, 0, 0.8)
 		tick.size = Vector2(3, 16)
@@ -399,10 +460,10 @@ func _show_banner(text: String, col: Color, hold: float = 1.2) -> void:
 ## de terminal y el NOMBRE cae de golpe (letra arcade en cursiva) con destello, temblor y sonido.
 func _title_card() -> void:
 	var card := TitleCard.new()
-	card.name_text = str(BOSSES[boss_kind]["name"])
-	card.terminal = str(BOSSES[boss_kind]["title"][0])
-	card.subtitle = str(BOSSES[boss_kind]["title"][1])
-	card.faculty = str(BOSSES[boss_kind]["title"][2])
+	card.name_text = str(_cfg()["name"])
+	card.terminal = str(_cfg()["title"][0])
+	card.subtitle = str(_cfg()["title"][1])
+	card.faculty = str(_cfg()["title"][2])
 	card.accent = _accent()
 	add_child(card)
 	await get_tree().create_timer(TitleCard.SLAM_AT - 0.42).timeout
@@ -605,11 +666,13 @@ func _boss_core() -> Vector2:
 
 
 func _accent() -> Color:
+	if not ACCENT.has(boss_kind) and _is_tech_boss():
+		return boss.call("accent")
 	return ACCENT.get(boss_kind, Color(1, 0.8, 0.4))
 
 
 func _on_phase(phase: int, title: String) -> void:
-	_phase_label.text = "Fase %d/3" % phase
+	_phase_label.text = "Fase %d/%d" % [phase, 2 if _is_tech_boss() else 3]
 	if phase >= 2:
 		boss_roar()
 	# cambio de fase épico: destello, onda doble, chispas, líneas de velocidad y zoom
@@ -775,7 +838,7 @@ func _lose() -> void:
 	es.title = "CRASH DEL ESTUDIANTE"
 	es.accent = Color(1.0, 0.25, 0.22)
 	es.lines = ["> ERROR FATAL: el estudiante dejó de responder",
-		"> %s sigue en línea  ·  vida restante %d %%  ·  fase %d/3  ·  %d:%02d" % [BOSSES[boss_kind]["name"], int(ceil(hp_left)), ph, secs / 60, secs % 60]]
+		"> %s sigue en línea  ·  vida restante %d %%  ·  fase %d/%d  ·  %d:%02d" % [_cfg()["name"], int(ceil(hp_left)), ph, 2 if _is_tech_boss() else 3, secs / 60, secs % 60]]
 	es.tip = "CONSEJO: " + str(TIPS.get(boss_kind, "observa sus avisos rojos y rueda a tiempo."))
 	es.keys = _end_keys("reintentar")
 	_show_end(es)
@@ -791,9 +854,13 @@ func _on_victory() -> void:
 	_lock_player(true)
 	var secs := int((Time.get_ticks_msec() - _t0) / 1000.0)
 	var rank := "S" if _hits_taken <= 2 else ("A" if _hits_taken <= 5 else ("B" if _hits_taken <= 9 else "C"))
-	GameState.record_victory(boss_kind, rank, secs)   # el salón dora la estatua
+	if not GameState.is_tech():   # TECNOLOGÍA nunca escribe user://progress.cfg
+		GameState.record_victory(boss_kind, rank, secs)   # el salón dora la estatua
 	if story:
 		await _story_victory(rank, secs)
+		return
+	if _is_tech_boss():
+		await _tech_victory()
 		return
 	# momento de la victoria: zoom a los jugadores con luz dorada
 	Epic.cam_zoom(get_tree(), 1.2, 0.8)
@@ -803,7 +870,7 @@ func _on_victory() -> void:
 	es.win = true
 	es.title = "¡VICTORIA!"
 	es.accent = _accent()
-	es.lines = ["%s DERROTADO" % BOSSES[boss_kind]["name"], str(BOSSES[boss_kind]["win"])]
+	es.lines = ["%s DERROTADO" % _cfg()["name"], str(_cfg()["win"])]
 	es.rank = rank
 	es.stats = [["TIEMPO", secs, "time"], ["GOLPES RECIBIDOS", _hits_taken, "int"], ["GOLPES AL PUNTO DÉBIL", _weak_hits, "int"]]
 	# primera victoria: avisa la técnica que se acaba de conseguir
@@ -847,6 +914,11 @@ const TIPS := {
 	"sudo": "aprende sus tres fases; en el ASTRA, el QTE no perdona.",
 	"leak": "golpea un extintor de CO2 cuando esté cerca: congelado recibe doble daño y, si le pegas fuerte, se hace añicos. Pisa sus gotas antes de que vuelvan a él.",
 	"phishing": "desconfía de lo que titila raro o tiene la sombra de un anzuelo debajo. Golpea una pecera: la luz deshace los señuelos y lo encandila.",
+	"chatgpt": "las burbujas te siguen pero son lentas: rueda o corre. En el muro busca el hueco (la flecha verde). Al alucinar, el de verdad tiene el cursor parpadeando.",
+	"claude": "párate en los huecos del abanico y usa los paneles caídos como cubierta. Cuando piensa, apunta a donde vas a estar: cambia de dirección al ver la mira.",
+	"gemini": "mira el ícono sobre la estrella: imagen = sal de los cuadros, audio = busca el hueco del anillo, video = cambia de fila. Los gemelos comparten la vida: pégale al que tengas cerca, pero no te quedes sobre el lazo que los une.",
+	"cursor": "el texto fantasma sigue tu camino: cuando veas \"Tab\", sal del rastro y quédate quieto. En las franjas rojas busca el hueco; las verdes solo empujan. Los agentes tienen poca vida.",
+	"supabase": "en el laberinto de tablas siempre hay una salida: búscala antes de que se cierre. Con el escudo, solo le haces daño desde el lado abierto (la marca verde): rodéalo.",
 }
 
 
@@ -862,6 +934,41 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("back"):
 		get_viewport().set_input_as_handled()
 		get_tree().change_scene_to_file.call_deferred(return_scene)
+
+
+## TECNOLOGÍA: tras el final propio del boss, la tarjeta de datos (logo, nombre, 3 datos) y vuelta a la expo.
+## Marca el stand (story_set -> sesión en memoria, nunca progress.cfg). Esc también vuelve (ver _unhandled_input).
+const TECH_HUB_SCRIPT := "res://scripts/tech/tech_hub.gd"
+const FactsCard := preload("res://scripts/tech/tech_facts_card.gd")
+var _facts_card: CanvasLayer = null
+
+
+func _tech_victory() -> void:
+	GameState.story_set("beaten_" + boss_kind, true)
+	load(TECH_HUB_SCRIPT).set("last_kind", boss_kind)
+	Epic.cam_zoom(get_tree(), 1.15, 0.8)
+	Epic.flash(self, Color(1, 0.95, 0.7), 0.35, 0.5)
+	await get_tree().create_timer(0.7).timeout
+	var card := FactsCard.new()
+	card.kind = boss_kind
+	card.boss_name = str(boss.call("display_name"))
+	card.accent = _accent()
+	card.facts = boss.call("facts")
+	add_child(card)
+	_facts_card = card
+	await card.closed
+	var layer := CanvasLayer.new()
+	layer.layer = 40
+	add_child(layer)
+	var fade := ColorRect.new()
+	fade.color = Color(0, 0, 0, 0)
+	fade.size = Vector2(1280, 720)
+	fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(fade)
+	var tw := fade.create_tween()
+	tw.tween_property(fade, "color:a", 1.0, 0.5)
+	await tw.finished
+	get_tree().change_scene_to_file(return_scene)
 
 
 ## Coliseo de la Historia (se carga en tiempo de ejecución para no hacer un preload circular).
@@ -885,7 +992,8 @@ func _story_victory(rank: String, secs: int) -> void:
 		["SUDO", "Uff... ¡Alto, alto! Suficiente.", "tired"],
 		["SUDO", "Rango %s en %d:%02d. No lo voy a negar: me sorprendiste." % [rank, secs / 60, secs % 60], "surprised"],
 		["SUDO", "Lo que viene allá afuera no va a ser una charla. Pero ya tienes lo que necesitas.", "serious"],
-		["SUDO", "Estás listo. Sigue con la historia; si quieres repasar o medirte otra vez conmigo, aquí estaré.", "proud"],
+		["SUDO", "Estás listo. ¡La expo te espera! Si quieres repasar o medirte otra vez conmigo, aquí estaré." if GameState.is_tech()
+			else "Estás listo. Sigue con la historia; si quieres repasar o medirte otra vez conmigo, aquí estaré.", "proud"],
 	])
 	await d.finished
 	load(STORY_COLISEUM).entry = "after_win"
@@ -957,7 +1065,7 @@ func _story_victory_phishing(rank: String, secs: int) -> void:
 
 ## "R reintentar · Esc volver" o "Start reintentar · Select volver" según el control.
 func _end_keys(word: String) -> String:
-	return "%s %s  ·  %s %s" % [GameState.btn("retry"), word, GameState.btn("back"), ("volver al laboratorio" if boss_kind in ["leak", "phishing"] else "volver al coliseo") if story else "volver al salón"]
+	return "%s %s  ·  %s %s" % [GameState.btn("retry"), word, GameState.btn("back"), ("volver al laboratorio" if boss_kind in ["leak", "phishing"] else "volver al coliseo") if story else ("volver a la expo" if _is_tech_boss() else "volver al salón")]
 
 
 ## Piso de invernadero/laboratorio (provisional).

@@ -8,12 +8,15 @@ extends "res://scripts/combat/training.gd"
 ##    punto de partida de la historia: hablarle = repetir el tutorial o volver a pelear; la puerta del fondo
 ##    sigue la historia (Historia abierta: abierta desde el principio).
 ## Escena: scenes/story/coliseum.tscn. Esc vuelve a la portada.
+## TECNOLOGÍA (casa abierta): el mismo tutorial; al terminar (o saltar) el duelo con Sudo es opcional (Sí/No)
+## y la puerta del fondo lleva a la expo (scenes/tech/tech_hub.tscn). El progreso vive en GameState.tech_session.
 
 const Dialogue := preload("res://scripts/story/dialogue.gd")
 const SudoNpc := preload("res://scripts/story/sudo_npc.gd")
 const ARENA_SCRIPT := "res://scripts/combat/boss_arena.gd"
 const ARENA_SCENE := "res://scenes/combat/boss_test.tscn"
 const MAP_SCENE := "res://scenes/story/fcvt_map.tscn"
+const HUB_SCENE := "res://scenes/tech/tech_hub.tscn"
 ## Cerca de donde aparece el jugador (0, 220), para que se vea desde el principio.
 const SUDO_HOME := Vector2(140, 120)
 const TALK_DIST := 95.0
@@ -60,7 +63,8 @@ func _start(how: String) -> void:
 			pass
 		"after_win":
 			sudo.set_pose("thumb")
-			await _say([["SUDO", "La historia sigue por la puerta del fondo. ¡Éxito allá afuera!", "proud"]])
+			var win_line := "La expo te espera por la puerta del fondo. ¡Elige tu IA!" if GameState.is_tech() 					else "La historia sigue por la puerta del fondo. ¡Éxito allá afuera!"
+			await _say([["SUDO", win_line, "proud"]])
 			sudo.set_pose("idle")
 		"after_lose", "fled":
 			sudo.set_pose("arms")
@@ -155,9 +159,11 @@ func _training_complete() -> void:
 	await _test_speech()
 
 
-## Saltar el tutorial: igual te pone a prueba.
+## Saltar el tutorial: igual te pone a prueba (en TECNOLOGÍA la prueba es opcional y la puerta se abre).
 func _skip_to_test() -> void:
 	_tutorial = false
+	if GameState.is_tech():
+		GameState.story_set("tutorial_skipped", true)
 	_lesson = LESSONS.size()
 	_sparring.set("attacks", true)
 	sudo.set_pose("arms")
@@ -165,14 +171,31 @@ func _skip_to_test() -> void:
 	await _test_speech()
 
 
-## "Te voy a poner a prueba" -> pelea.
+## "Te voy a poner a prueba" -> pelea. En TECNOLOGÍA, el duelo es opcional.
 func _test_speech() -> void:
+	if GameState.is_tech():
+		await _offer_duel()
+		return
 	sudo.set_pose("point")
 	await _say([
 		["SUDO", "Pero saber no es lo mismo que estar listo. Voy a ponerte a prueba.", "serious"],
 		["SUDO", "sudo ./prueba --modo=serio. ¡Te espero en el auditorio!", "proud"],
 	])
 	_go_arena()
+
+
+## TECNOLOGÍA: duelo de práctica opcional. No -> la puerta a la expo ya está abierta.
+func _offer_duel() -> void:
+	sudo.set_pose("talk")
+	var c := await _say([["SUDO", "Ya estás listo. ¿Querés practicar un duelo conmigo? Es opcional.", "smile"]], ["Sí", "No"])
+	if c == 0:
+		sudo.set_pose("point")
+		await _say([["SUDO", "¡Eso! Te espero en el auditorio.", "proud"]])
+		_go_arena()
+		return
+	sudo.set_pose("thumb")
+	await _say([["SUDO", "Perfecto. La expo está por la puerta del fondo: ¡elige tu IA favorita!", "smile"]])
+	sudo.set_pose("idle")
 
 
 ## Habla con Sudo fuera del tutorial (o a mitad, para saltarlo).
@@ -234,14 +257,20 @@ func _unhandled_input(event: InputEvent) -> void:
 # --- Puerta: la historia sigue -------------------------------------------------------
 
 func door_open() -> bool:
+	if GameState.is_tech():
+		return bool(GameState.story_get("tutorial_done", false)) or bool(GameState.story_get("tutorial_skipped", false))
 	return GameState.story_past_sudo()
 
 
 func door_title() -> String:
-	return "LA HISTORIA CONTINÚA"
+	return "EXPO DE TECNOLOGÍA" if GameState.is_tech() else "LA HISTORIA CONTINÚA"
 
 
 func door_prompt() -> String:
+	if GameState.is_tech():
+		if door_open():
+			return "%s  ir a la expo" % GameState.btn("interact")
+		return "Termina o salta el tutorial para pasar"
 	if door_open():
 		return "%s  continuar la historia" % GameState.btn("interact")
 	return "Supera la prueba de Sudo para seguir"
@@ -276,7 +305,8 @@ func _continue_story() -> void:
 	layer.add_child(fade)
 	var tw := fade.create_tween()
 	tw.tween_property(fade, "color:a", 1.0, 0.7)
-	tw.tween_callback(func() -> void: get_tree().change_scene_to_file(MAP_SCENE))
+	var target := HUB_SCENE if GameState.is_tech() else MAP_SCENE
+	tw.tween_callback(func() -> void: get_tree().change_scene_to_file(target))
 
 
 func instruction() -> String:
@@ -284,7 +314,7 @@ func instruction() -> String:
 		return super.instruction()
 	var s := "{interact} junto a Sudo: repasar o pelear"
 	if door_open():
-		s += "  ·  puerta del fondo: la historia"
+		s += "  ·  puerta del fondo: " + ("la expo" if GameState.is_tech() else "la historia")
 	return keys_in(s)
 
 

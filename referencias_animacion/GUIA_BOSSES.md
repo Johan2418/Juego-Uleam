@@ -109,3 +109,16 @@ Cada boss pertenece a una facultad de la ULEAM y tiene un ataque por cada carrer
 
 ## Estado
 Los 8 de facultad tienen sprites y música por fase; SUDO (9) también tiene sprites (por poses), arena pintada y música propia. Todavía faltan los efectos de sonido y tu prueba en el editor. PHISHING (Historia 2) tiene sprites y arenas, pero no música propia.
+
+## Modo TECNOLOGÍA: los 5 bosses de IA (casa abierta)
+- **Bosses:** CHATGPT, CLAUDE, GEMINI, CURSOR, SUPABASE (ver `CONTEXTO_PROYECTO.md`, sección 5b). Una sola barra de vida y un evento al 50 %, sin duelo final ni fases 2-3 como los de facultad.
+- **Arte fuente (no está en git):** `referencias_animacion/_entregas_runway/tech/` del checkout principal: `boss_<kind>_base8.png`, `_atk8.png`, `_rage8.png`, `_proj8.png`, `_portraits3.png`, `arenas/arena_<kind>.png` y `arena_<kind>_caos.png`, y la tira `tech_logos5.png`. Prompts: `tools/gen_prompts_tecnologia.py` → `referencias_animacion/PROMPTS_TECNOLOGIA.md`.
+- **Hojas** (fondo menta plano `#A0EFA5`, rejilla 4×2, retratos 3×1):
+  - `base8`: `idle_0, idle_1, move_0, move_1, cast_0, hurt_0, dazed_0, taunt_0`
+  - `atk8`: `atk_a_0, atk_a_1, atk_b_0, atk_b_1, atk_c_0, atk_c_1, atk_heavy_0, atk_heavy_1` (pares preparación → golpe)
+  - `rage8`: `od_0, od_1, od_2, od_idle_0, od_idle_1, fin_0, fin_1, fin_2` (transformación del 50 % y final)
+  - `proj8`: 8 objetos con nombre propio por boss (lista `ITEMS` del recortador)
+  - `portraits3`: `neutral, angry, hurt`; arenas 1672×941.
+- **Recortar:** `python tools/slice_tech_sheets.py --kind <kind>` (poses, objetos, retratos, arenas y hoja de contacto `Claude outputs/tecnologia_cortes_<kind>.png`), `--logos` (los 5 logos en `assets/sprites/tech/logo_<kind>.png`), `--verify-only` (sin `--kind`: informe de todos). Cada pose queda con su punto de apoyo en el CENTRO de la imagen: la marca pequeña bajo la figura (cuadrado o rombo; en Cursor la más cercana al cuerpo), el centro de la estrella en Gemini, o la base de los pies si no hay marca (Supabase). Una escala por boss (`STAND_H`). Limpieza del borde menta por distancia de color; `RING_DESPILL` solo para los bosses sin verde propio (Claude, Gemini).
+- **Salida:** `assets/sprites/bosses/<kind>/boss_<kind>_<pose|objeto>.png`, `assets/sprites/portraits/<kind>_*.png`, `assets/sprites/arenas/arena_<kind>(_caos).png`. `boss_sprites.gd` los encuentra por `TECH_KINDS`.
+- **Ojo:** recortar un boss vuelve a copiar sus arenas; si el arte de una arena se está rehaciendo, no recortes ese kind hasta que llegue (o revierte las arenas).

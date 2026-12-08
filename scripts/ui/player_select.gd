@@ -187,7 +187,7 @@ func _check_all_ready() -> void:
 		GameState.setup_coop(true, int(_pl[0]["device"]), int(_pl[1]["device"]))
 	_hud.go = 1.0
 	await get_tree().create_timer(1.1).timeout
-	_leave(STORY_SCENE if GameState.is_story() else TRAINING_SCENE)
+	_leave(STORY_SCENE if GameState.is_story() or GameState.is_tech() else TRAINING_SCENE)
 
 
 func _leave(scene: String) -> void:

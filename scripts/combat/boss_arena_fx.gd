@@ -24,6 +24,11 @@ const FLOOR_FRAC := {
 	"sudo_caos": [0.072, 0.445, 0.928, 0.913],
 	"leak": [0.072, 0.19, 0.927, 0.91],
 	"phishing": [0.072, 0.19, 0.927, 0.91],
+	"chatgpt": [0.13, 0.34, 0.87, 0.95],
+	"claude": [0.1, 0.38, 0.9, 0.86],
+	"gemini": [0.11, 0.28, 0.89, 0.86],
+	"cursor": [0.16, 0.42, 0.84, 0.92],
+	"supabase": [0.12, 0.45, 0.88, 0.93],
 }
 
 ## Ambiente de cada boss:
@@ -41,6 +46,11 @@ const AMBIENT := {
 	"sudo": {"mote": Color(0.55, 1.0, 0.75, 0.6), "move": "drift", "count": [10, 20, 40], "tint": [Color(0.96, 0.94, 1.0), Color(0.85, 0.85, 1.0)], "vig": Color(0.35, 0.2, 0.9)},
 	"leak": {"mote": Color(0.85, 0.9, 1.0, 0.6), "move": "down", "count": [10, 20, 36], "tint": [Color(0.94, 0.96, 1.0), Color(0.85, 0.88, 0.98)], "vig": Color(0.45, 0.5, 0.6)},
 	"phishing": {"mote": Color(0.55, 0.95, 1.0, 0.55), "move": "up", "count": [10, 22, 40], "tint": [Color(0.86, 0.95, 1.0), Color(0.55, 0.65, 0.85)], "vig": Color(0.05, 0.25, 0.45)},
+	"chatgpt": {"mote": Color(0.6, 1.0, 0.8, 0.55), "move": "drift", "count": [8, 22, 22], "tint": [Color(0.92, 1.0, 0.95), Color(0.92, 1.0, 0.95)], "vig": Color(0.05, 0.55, 0.4)},
+	"claude": {"mote": Color(1.0, 0.75, 0.5, 0.6), "move": "up", "count": [10, 24, 24], "tint": [Color(1.0, 0.95, 0.9), Color(1.0, 0.95, 0.9)], "vig": Color(0.75, 0.35, 0.15)},
+	"gemini": {"mote": Color(0.75, 0.7, 1.0, 0.6), "move": "drift", "count": [12, 26, 26], "tint": [Color(0.95, 0.94, 1.0), Color(0.95, 0.94, 1.0)], "vig": Color(0.45, 0.25, 0.85)},
+	"cursor": {"mote": Color(0.85, 0.9, 1.0, 0.5), "move": "glitch", "count": [8, 20, 20], "tint": [Color(0.95, 0.97, 1.0), Color(0.95, 0.97, 1.0)], "vig": Color(0.2, 0.35, 0.7)},
+	"supabase": {"mote": Color(0.5, 1.0, 0.75, 0.55), "move": "up", "count": [10, 22, 22], "tint": [Color(0.94, 1.0, 0.96), Color(0.94, 1.0, 0.96)], "vig": Color(0.1, 0.55, 0.35)},
 }
 
 
@@ -53,12 +63,15 @@ static func has_backdrop(kind: String) -> bool:
 
 
 ## Fondo pintado. En fase 3 cambia con un fundido a la versión destrozada.
+## (TECNOLOGÍA: caos_phase = 2, después del evento del 50 %; sin _caos se queda el normal.)
 class Backdrop extends Node2D:
 	var kind := ""
 	var arena: Rect2
+	var caos_phase := 3
 	var _a: Texture2D
 	var _b: Texture2D
 	var _mix := 0.0
+	var _going_caos := false
 
 	func _ready() -> void:
 		z_index = -10
@@ -68,8 +81,13 @@ class Backdrop extends Node2D:
 		if ResourceLoader.exists(caos):
 			_b = load(caos)
 
+	## true desde que empezó el fundido a la versión caos.
+	func caos_pending() -> bool:
+		return _going_caos
+
 	func set_phase(p: int) -> void:
-		if p >= 3 and _b != null and _mix < 1.0:
+		if p >= caos_phase and _b != null and _mix < 1.0 and not _going_caos:
+			_going_caos = true
 			var tw := create_tween()
 			tw.tween_method(func(v: float) -> void:
 				_mix = v

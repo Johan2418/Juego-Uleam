@@ -34,6 +34,7 @@ const MODES := [
 	["story", "HISTORIA", "Sudo te enseña lo básico y te pone a prueba. La historia se abre a medida que avanzas."],
 	["story_open", "HISTORIA ABIERTA", "La misma historia con todo desbloqueado."],
 	["lost_stars", "ESTRELLAS PERDIDAS", "Los 9 jefes del Salón de las Facultades, cuando quieras."],
+	["tecnologia", "TECNOLOGÍA", "Enfrenta a tu IA favorita. Sudo te enseña lo básico primero."],
 ]
 
 var _t := 0.0
@@ -135,6 +136,8 @@ func _input(event: InputEvent) -> void:
 			_front.pop = 0.6
 		elif _is_accept(event):
 			GameState.mode = str(MODES[_mode_sel][0])
+			if GameState.is_tech():
+				GameState.tech_reset()   # cada visitante empieza de cero
 			_phase = "menu"
 			_sel = 0
 			_front.pop = 1.0
@@ -366,7 +369,7 @@ class Front extends Node2D:
 		elif phase == "mode":
 			var msel: int = screen.get("_mode_sel")
 			for i in MODES.size():
-				var y := 560.0 + i * 50.0
+				var y := 660.0 - (MODES.size() - 1 - i) * 50.0   # anchored to the bottom: more modes grow upward
 				_option(y, str(MODES[i][1]), i == msel, 30, 26, 480)
 			Style.title(self, Vector2(640, 708), str(MODES[msel][2]), 16, Color(0.8, 0.85, 1.0), Color(0.05, 0.03, 0.1), HORIZONTAL_ALIGNMENT_CENTER, 1100, 0.0)
 		else:
