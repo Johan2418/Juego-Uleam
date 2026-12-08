@@ -47,7 +47,11 @@ ARENA_SIZE = (1672, 941)
 PORTRAIT_SIZE = S.PORTRAIT_SIZE
 LOGO_SIZE = 128
 ## In-game height of base8 idle_0 (top of the head to the ground marker). One scale per kind.
-STAND_H = {"chatgpt": 236, "claude": 240}
+STAND_H = {"chatgpt": 236, "claude": 240, "gemini": 240}
+## Kinds with no ground marker: the anchor is the centre of the main star (or the midpoint of the two twin
+## stars) dropped by STAR_DROP sheet px, so every pose shares the same ground point.
+STAR_ANCHOR = {"gemini"}
+STAR_DROP = 215.0
 
 POSES = {
     "base8": ["idle_0", "idle_1", "move_0", "move_1", "cast_0", "hurt_0", "dazed_0", "taunt_0"],
@@ -60,12 +64,15 @@ ITEMS = {
                 ("clone_glitch", 200), ("cursor_blink", 26), ("error_box", 150), ("spark", 28)],
     "claude": [("fan_ray", 90), ("artifact", 120), ("artifact_shadow", 130), ("thinking", 74),
                ("lead_marker", 64), ("ray_heavy", 130), ("farewell_panel", 220), ("paper_fragment", 34)],
+    "gemini": [("image_tile", 56), ("audio_ring", 64), ("video_strip", 150), ("mode_image", 48),
+               ("mode_audio", 48), ("mode_video", 48), ("twin_spark", 40), ("supernova", 90)],
 }
 PORTRAITS = ["neutral", "angry", "hurt"]
 ## Kinds with no green of their own: the dark outline ring blended with the mint gets its green pulled
 ## down (2 px band next to the background). Not for green bosses (chatgpt, supabase).
-RING_DESPILL = {"claude"}
+RING_DESPILL = {"claude", "gemini"}
 _despill = False
+_star = False
 
 
 # --- masks ---------------------------------------------------------------------------------
@@ -135,6 +142,15 @@ def _anchor(m: np.ndarray) -> tuple[float, float, np.ndarray]:
     lab, n = _labels(sub)
     areas = np.bincount(lab.ravel(), minlength=n + 1)
     areas[0] = 0
+    if _star:
+        order = np.argsort(areas)[::-1]
+        a, b = int(order[0]), int(order[1]) if n > 1 else 0
+        pts = [np.nonzero(lab == a)]
+        if b and areas[b] > areas[a] * 0.6:
+            pts.append(np.nonzero(lab == b))
+        cx = float(np.mean([p[1].mean() for p in pts]))
+        cy = float(np.mean([p[0].mean() for p in pts]))
+        return x0 + cx, y0 + cy + STAR_DROP, m
     body = int(areas.argmax())
     body_bottom = np.nonzero((lab == body).any(axis=1))[0].max()
     best = None
@@ -396,6 +412,7 @@ if __name__ == "__main__":
     if not args.verify_only:
         if args.kind:
             _despill = args.kind in RING_DESPILL
+            _star = args.kind in STAR_ANCHOR
             for d in (BOSS_OUT / args.kind, PORTRAIT_OUT, ARENA_OUT):
                 d.mkdir(parents=True, exist_ok=True)
             slice_poses(args.src, args.kind)

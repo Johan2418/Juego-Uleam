@@ -16,7 +16,7 @@ const ACCENT := {
 	"syntax": Color(0.45, 0.9, 0.55), "stack": Color(1.0, 0.6, 0.15), "judge": Color(0.9, 0.3, 0.3),
 	"tex": Color(1.0, 0.3, 1.0), "kp": Color(1.0, 0.65, 0.2), "sudo": Color(0.3, 0.9, 0.6),
 	"leak": Color(0.8, 0.86, 0.95), "phishing": Color("4fe3f0"),
-	"chatgpt": Color("10a37f"), "claude": Color("d97757"),
+	"chatgpt": Color("10a37f"), "claude": Color("d97757"), "gemini": Color("4285f4"),
 }
 ## Multijugador: segundos que el compañero tiene que quedarse al lado para levantar a un caído.
 const REVIVE_TIME := 2.0
@@ -118,6 +118,13 @@ const BOSSES := {
 		"name": "CLAUDE",
 		"title": ["> CONECTANDO: CLAUDE", "Pensemos esto paso a paso.", "ULEAM · Plaza central"],
 		"win": "> CONVERSACIÓN CERRADA",
+		"floor": "lab",
+	},
+	"gemini": {
+		"script": "res://scripts/tech/boss_gemini.gd",
+		"name": "GEMINI",
+		"title": ["> CONECTANDO: GEMINI", "Texto, imagen, audio y video.", "ULEAM · Cancha"],
+		"win": "> MODELO DESCONECTADO",
 		"floor": "lab",
 	},
 }
@@ -894,6 +901,7 @@ const TIPS := {
 	"phishing": "desconfía de lo que titila raro o tiene la sombra de un anzuelo debajo. Golpea una pecera: la luz deshace los señuelos y lo encandila.",
 	"chatgpt": "las burbujas te siguen pero son lentas: rueda o corre. En el muro busca el hueco (la flecha verde). Al alucinar, el de verdad tiene el cursor parpadeando.",
 	"claude": "párate en los huecos del abanico y usa los paneles caídos como cubierta. Cuando piensa, apunta a donde vas a estar: cambia de dirección al ver la mira.",
+	"gemini": "mira el ícono sobre la estrella: imagen = sal de los cuadros, audio = busca el hueco del anillo, video = cambia de fila. Los gemelos comparten la vida: pégale al que tengas cerca, pero no te quedes sobre el lazo que los une.",
 }
 
 
