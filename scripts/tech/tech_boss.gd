@@ -44,6 +44,8 @@ var players: Array = []
 ## Read by the arena/HUD on every boss (weak point x2, rage tint).
 var tank_open: bool = false
 var enraged: bool = false
+## true = the sprite is mirrored (art faces the viewer; flip follows the target side).
+var flip: bool = false
 var move_speed: float = 90.0
 var attack_gap: Array = [1.4, 1.0]   ## seconds between attacks in phase 1 / 2
 var rig: Node2D
@@ -98,6 +100,11 @@ func _cleanup() -> void:
 				(h as Node).remove_from_group("tech_helper")
 	_helpers.clear()
 	_lock_players(false)
+
+
+## Pose drawn by the rig: Spr.tex("boss_<kind>_" + frame_name()). Bosses override it per state.
+func frame_name() -> String:
+	return "idle_%d" % (int(_t * 3.0) % 2)
 
 
 func phase_title(i: int) -> String:
@@ -369,10 +376,10 @@ class Rig extends Node2D:
 			return
 		var k: String = boss.call("kind")
 		var t: float = boss.get("_t")
-		var path := "res://assets/sprites/bosses/%s/boss_%s_idle_%d.png" % [k, k, int(t * 3.0) % 2]
-		var tex: Texture2D = load(path) if ResourceLoader.exists(path) else null
+		var tex: Texture2D = Spr.tex("boss_%s_%s" % [k, str(boss.call("frame_name"))])
 		if tex:
-			Spr.draw_feet(self, tex, Vector2.ZERO)
+			# tech poses carry their ground anchor at the image centre (tools/slice_tech_sheets.py)
+			Spr.draw_centered(self, tex, Vector2.ZERO, bool(boss.get("flip")))
 			return
 		var col: Color = boss.call("accent")
 		var c := Vector2(0, -110 + sin(t * 2.0) * 4.0)
